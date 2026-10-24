@@ -6,10 +6,10 @@ Status: draft for review. Written by igor and the Sapling team, 2026-10-24.
 
 ## 1. Summary
 
-ZIP 2005, deployed with the Ironwood pool in NU6.3, makes Ironwood notes recoverable in principle: their note commitments and keys are bound by hashes, so a future Recovery Protocol can let holders reclaim them after the elliptic curve protocols are switched off. Four things are still missing:
+ZIP 2005 (status Proposed), whose recoverable note format shipped with the Ironwood pool in NU6.3 (activation height 3,428,143, 2026-07-28), makes Ironwood notes recoverable in principle: their note commitments and keys are bound by hashes, so a future Recovery Protocol can let holders reclaim them after the elliptic curve protocols are switched off. Four things are still missing:
 
 1. The Recovery Protocol itself, and the switch that turns the old protocols off.
-2. Any recovery path for transparent funds (11.97M ZEC, 70% of supply on 2026-10-23).
+2. Any recovery path for transparent funds (11.97M ZEC, 70% of supply at height 3,528,355 on 2026-10-23, from the node's getblockchaininfo value pools).
 3. Any recovery path for Sapling and pre Ironwood Orchard notes.
 4. A rule for when and how the switch is thrown, and a post quantum place for recovered funds to land.
 
@@ -84,13 +84,13 @@ An anchor is what a claim uses to show ownership. Anchors fall into three classe
 
 Resolution rule (section 5.4): a claim backed by a stronger class supersedes a weaker one during the dispute window. Within a class, the earliest commitment wins.
 
-| Fund type | Pool balance 2026-10-23 | Anchor | Class | Holder action before the switch |
+| Fund type | Pool balance (height 3,528,355, 2026-10-23) | Anchor | Class | Holder action before the switch |
 |---|---|---|---|---|
 | Ironwood notes, keys from sk (all wallets today) | 4.12M ZEC | spending key sk (ZIP 2005 BindKeys) | S | none |
 | Ironwood notes, FROST or hardware keys (use_qsk) | included above | quantum spending key qsk (ZIP 2005 SoK^qsk) | S | none |
 | Transparent P2PKH from an HD wallet (BIP 44, coin type 133) | part of 11.97M | the hardened node m/44'/133' (private key and chain code) | S | none |
 | Transparent P2PKH or P2SH-P2PKH or P2SH-P2PK, key or script never on chain | part of 11.97M | the public key or redeem script | P | none; registering or moving to Ironwood is safer |
-| Transparent, key or script already revealed on chain | at least 5.70M (measured on the top 500 addresses) | a type T registration | R | register, or move to Ironwood |
+| Transparent, key or script already revealed on chain | at least 5.70M (the top 500 transparent addresses by balance on 2026-10-24, from Blockchair: those that have already spent, so their key or script is on chain) | a type T registration | R | register, or move to Ironwood |
 | Transparent P2SH multisig | part of 11.97M | a type T registration (authenticated by the multisig itself) | R | register, or move to FROST in Ironwood |
 | Orchard notes, plaintext lead byte 0x02 (spend only since NU6.3) | 347K ZEC | sk plus a type N opening registration | S, needs R | register, or (better) migrate to Ironwood |
 | Sapling notes | 474K ZEC | the ZIP 32 coin type node m/32'/133' (or a raw Sapling sk) plus a type N opening registration | S, needs R | register, or (better) migrate to Ironwood |
@@ -100,6 +100,8 @@ Resolution rule (section 5.4): a claim backed by a stronger class supersedes a w
 Why the Orchard 0x02 and Sapling rows need a registration: their note commitments are not binding against a discrete logarithm adversary. For 0x02 notes, rcm depends only on rseed and rho; for Sapling, the commitment is a windowed Pedersen commitment. So after the break a holder could open their own commitment to a larger value. A registration made before the break fixes the one opening anyone could compute at that time, with a hash. Ironwood 0x03 notes fix this inside the commitment itself (ZIP 2005: rcm hashes every note field), so they need nothing.
 
 ## 5. Claims: commit, delay, reveal
+
+Commit, delay, reveal for moving funds from broken signatures to post quantum ones was proposed by Stewart, Ilie, Zamyatin and others (2018), and committing many hash commitments under one root by Bonneau and Miller (Fawkescoin, 2014). This section applies the pattern to Zcash's anchors.
 
 ### 5.1 Commitments
 
@@ -114,7 +116,7 @@ where:
 3. `salt` is 32 random bytes.
 4. `terms` is 40 bytes: an optional payment out of the claimed value (a P2PQ destination and an amount, for example for an aggregator), all zero if none. Fixing it in the commitment means nobody who sees the revealed anchor can change it.
 
-Commitments are hiding (by the salt) and binding (by BLAKE2b). They reveal nothing about which funds they cover. A commitment bundle carries one or more commitments, or the BLAKE2b Merkle root of many.
+Commitments are hiding (by the salt) and binding (by BLAKE2b). They reveal nothing about which funds they cover. A commitment bundle carries 1 to 8 items: commitments, or BLAKE2b Merkle roots of up to 2^16 commitments each (an aggregator's bundle). A commitment under a root is opened with its Merkle path, and its position adds the leaf index.
 
 Commitments may be posted before or after the switch. A commitment posted before the switch is just as valid, and it removes the wait after the switch.
 
@@ -161,7 +163,7 @@ Once an anchor's earliest valid commitment is used in a claim, every later claim
 ### 5.6 Fees and spam
 
 1. Commitment bundles pay ordinary fees when the poster has spendable funds. Anyone holding post quantum funds may act as an aggregator, posting one Merkle root for many holders' commitments and paying its fee. The holder's commitment then fixes the aggregator's payment in its terms, at a rate agreed off chain, and the claim pays it out of the claimed value. Aggregators are untrusted: they never see an anchor, and a holder can use several. This follows the pattern of committing many hash commitments under one root (Bonneau and Miller, Fawkescoin, 2014). After the switch, a holder whose funds are all frozen may post a fee free commitment bundle of at most 8 commitments, with a proof of work stamp: a nonce such that `BLAKE2b-256("ZcashRecov_Stamp", bundle || nonce)` falls below a target, with the target set so that a stamp costs a few seconds on a laptop (proposed 2^232: 5 to 7.5 seconds on one current laptop core). Each block carries at most 2,000 fee free commitments.
-2. Claims pay a fee fixed by consensus, per coin and per byte (proposed: 5,000 zatoshis per coin plus 1 zatoshi per byte), out of the claimed value. If a claim is superseded, the fee it paid has already gone to its miner and cannot be voided, so later claims on the same coin receive the coin's value minus fees already paid on it. A weak claim therefore costs the coin one claim fee. That is the whole of what griefing with valid weak claims can cost a holder.
+2. Claims pay a fee fixed by consensus, per coin and per byte (proposed: 5,000 zatoshis per coin, the marginal fee of ZIP 317, plus 1 zatoshi per byte), out of the claimed value. If a claim is superseded, the fee it paid has already gone to its miner and cannot be voided, so later claims on the same coin receive the coin's value minus fees already paid on it. A weak claim therefore costs the coin one claim fee. That is the whole of what griefing with valid weak claims can cost a holder.
 3. Per block caps on claim bundles bound validation work, like ZIP 218's action limits (section 11).
 
 ### 5.7 Settlement of shielded claims
@@ -170,7 +172,7 @@ A shielded pool can hold counterfeit value made before the switch: an adversary 
 
 If claims were paid in arrival order, a counterfeiter could claim first and leave honest holders who claim later with nothing. The rule here removes that race and shrinks the loss as far as the observable data allows:
 
-1. **A first claim window.** Shielded claims made during the first `claim_window` blocks after the switch (proposed: 518,400 blocks, 180 days) are not paid on arrival. They all settle together at the end of the window. Claiming early gains nothing.
+1. **A first claim window.** Shielded claims made during the first `claim_window` blocks after the switch (proposed: 622,080 blocks, 180 days at 25 seconds a block) are not paid on arrival. They all settle together at the end of the window. Claiming early gains nothing.
 2. **Two tiers by note age.** At settlement, a note is senior if it was created at least `senior_age` blocks before the switch (proposed: 1,261,440 blocks, one year), and junior otherwise.
 3. **Senior first, pro rata within a tier.** The pool's value at the switch pays the senior tier first. If it covers the tier, every senior claim is paid in full; if not, each is paid the same fraction. Whatever is left then pays the junior tier the same way.
 4. **Later epochs.** Claims made after the first window settle in later epochs (proposed: every 103,680 blocks), under the same tiers, from whatever the window left.
@@ -206,7 +208,7 @@ All checks use only hashes and deterministic recomputation. Group operations app
 
 ### 6.1 Ironwood, sk keys (class S)
 
-Revealed: sk, and for each note `(g_d, v, rho, rseed)` plus a flag `is_internal`.
+Revealed: sk, and for each note its 84 byte opening `(d, is_internal, v, rho, rseed)`: the 11 byte diversifier, a scope flag, the value and the two 32 byte note fields. The validator computes g_d = DiversifyHash(d).
 
 Checks, following the ZIP 2005 Recovery Statement in the open:
 
@@ -230,7 +232,7 @@ Checks: `qk = H^qk(qsk)` (BLAKE3, ZIP 2005); `rivk_ext = H^rivk_ext_qk(ak, nk)`;
 
 Revealed: the extended private key at the hardened node m/44'/133' (32 byte key and 32 byte chain code) and, for each output, its path suffix (account', change, index).
 
-Checks: derive the child keys by BIP 32 private derivation from the revealed node, compute the public key in the encoding the output used (compressed for every wallet in current use), and check that Hash160 of it equals the output's public key hash. The claimed outputs must be unspent P2PKH outputs.
+Checks: derive the child keys by BIP 32 private derivation from the revealed node, compute the compressed public key (every BIP 44 wallet in current use; HD anchors accept only compressed keys, and an output with an uncompressed key is claimed with a PREIMAGE anchor or a registration), and check that Hash160 of it equals the output's public key hash. The claimed outputs must be unspent P2PKH outputs.
 
 This covers every HD scheme found in current Zcash wallets: librustzcash accounts at m/44'/133'/account'/{0,1,2}/index (2 is the ZIP 320 ephemeral scope), zcashd 4.7.0 and later at m/44'/133'/0x7FFFFFFF'/{0,1}/index for its legacy account, and older light wallets at m/44'/133'/0'/0/index. Transparent keys created by zcashd before 4.7.0, and keys imported with importprivkey, are random. They have no HD anchor and need a type T registration, or class P if they never spent.
 
@@ -257,7 +259,7 @@ Checks:
 1. Key derivation in the open, as in 6.1. For Sapling keys made by ZIP 32, the anchor is the hardened coin type node m/32'/133' (its extended spending key, chain code included). The validator derives the account and any address level child by ZIP 32 hardened derivation, then ak and nk by fixed base multiplication, ivk = CRH^ivk(ak, nk), and pk_d = [ivk] g_d. The account node cannot be the anchor: a unified full viewing key carries the account's Sapling viewing key (ak, nk, ovk, dk), and with discrete logarithms that yields ask and nsk. Only the chain code would be missing, and an account level check would never test it. The coin type node sits one hardened step above every account, and ZIP 32 hardened derivation hashes the parent's keys and chain code into the child, so a forged parent would have to solve a fixed point through PRF^expand. For Sapling keys not made by ZIP 32, the anchor is the 32 byte Sapling spending key sk, from which ask, nsk and ovk are derived by PRF^expand. Orchard keys need no such care: an Orchard account key sk is itself a hash output, and ZIP 2005's BindKeys check covers it.
 2. Recompute cm from the opening.
 3. Recompute nf and check it is not in that pool's nullifier set.
-4. Check that the leaf `BLAKE2b-256("ZcashRecov_RegNt", pool || cm || opening || nf || keytag || dest || salt)` is in a registration root posted before the switch, where `keytag = BLAKE2b-256("ZcashRecov_KeyTg", anchor)` for the anchor revealed in step 1. The sender of a note also knows its opening, so without the key tag a sender could register a recipient's note first. With it, a registration counts only for the key that made it.
+4. Check that the leaf `BLAKE2b-256("ZcashRecov_RegNt", pool || cm || len || opening || nf || keytag || dest || salt)`, with `len` the opening's length as a 4 byte little endian integer, is in a registration root posted before the switch, where `keytag = BLAKE2b-256("ZcashRecov_KeyTg", anchor)` for the anchor revealed in step 1. The sender of a note also knows its opening, so without the key tag a sender could register a recipient's note first. With it, a registration counts only for the key that made it.
 5. Turnstile for the pool.
 
 The registration is what restores binding. The same idea, a commitment to note internals made well before a quantum computer exists, paired with a proof of the seed, was raised for deprecated pools by Dev Ojha (forum topic 55223, post 14, 2026-04-06). Before the break nobody can compute a second opening of cm, so a registration made then fixes the true opening, nf included. A registration made after the adversary broke discrete logarithms could fix a false, larger opening for the adversary's own note. That residual inflation is bounded by the pool's turnstile, and it only exists for the 0x02 Orchard and Sapling pools, which hold 822K ZEC between them and are shrinking. Migrating to Ironwood removes it. Wallets already prompt for that migration (ZIP 318). Claims on these pools also settle under section 5.7, per pool.
@@ -266,11 +268,11 @@ The lab demonstrates the type N path for 0x02 Orchard notes. A registration made
 
 ### 6.7 Sprout (under review)
 
-Every Sprout primitive that binds value and ownership is built on SHA-256: a_pk = PRF^addr_{a_sk}(0), the note commitment, the nullifier PRF^nf_{a_sk}(rho), and the SHA-256 Merkle tree. Open recovery could therefore check a Sprout note with a_sk revealed, much as in 6.1, with no registration. ZIP 2003 disables Sprout spends at NU7 but explicitly leaves room for "another facility to retrieve these funds". The Sprout pool holds 22,263 ZEC. Its turnstile bounds any effect of the 2018 BCTV14 soundness issue. Jack Grigg proposed freezing Sprout and redeeming it through a redemption circuit or a time limited redemption window, with the remainder going to the Network Sustainability Mechanism, as a model for future pool deprecation (forum topic 49554, post 118, 2025-07-26). Open recovery would give that model a redemption path that needs no circuit. It needs review by the authors of ZIP 2003 and ZIP 2005 before it is proposed.
+Every Sprout primitive that binds value and ownership is built on SHA-256: a_pk = PRF^addr_{a_sk}(0), the note commitment, the nullifier PRF^nf_{a_sk}(rho), and the SHA-256 Merkle tree. Open recovery could therefore check a Sprout note with a_sk revealed, much as in 6.1, with no registration. ZIP 2003 disables Sprout spends at NU7 but explicitly leaves room for "another facility to retrieve these funds". The Sprout pool holds 22,263 ZEC. Its turnstile bounds any effect of the BCTV14 counterfeiting bug that ZIP 224 describes (CVE-2019-7167, fixed in Sapling). Jack Grigg proposed freezing Sprout and redeeming it through a redemption circuit or a time limited redemption window, with the remainder going to the Network Sustainability Mechanism, as a model for future pool deprecation (forum topic 49554, post 118, 2025-07-26). Open recovery would give that model a redemption path that needs no circuit. It needs review by the authors of ZIP 2003 and ZIP 2005 before it is proposed.
 
 ### 6.8 The pre switch registry
 
-Registrations use an existing, standard transaction feature: one OP_RETURN output of at most 83 bytes, which Zebra relays today (zebrad mempool config, DEFAULT_MAX_DATACARRIER_BYTES). They need no consensus change to post. A future rule honors them.
+Registrations use an existing, standard transaction feature: one OP_RETURN output of at most 83 bytes, which Zebra relays today (zebrad mempool option max_datacarrier_bytes, default DEFAULT_MAX_DATACARRIER_BYTES = 83, matching zcashd's -datacarriersize). They need no consensus change to post. A future rule honors them.
 
     OP_RETURN "ZQR1" || type (1 byte) || payload (32 bytes)
 
@@ -295,7 +297,7 @@ Private claims hide the witness, so nobody can front run them. They need no comm
 
 Recovered value lands in a P2PQ output: `(value, dest)` where `dest = BLAKE2b-256("ZcashRecov_P2PQ_", pk)` and pk is an SLH-DSA-SHA2-128s public key (32 bytes). Spending a P2PQ output requires an SLH-DSA signature (7,856 bytes) over the transaction's signature digest.
 
-1. P2PQ outputs can be created by claims, by coinbase and funding streams after the switch, and by spends of P2PQ outputs.
+1. P2PQ outputs can be created by claims, by canaries (the bounty), by coinbase and funding streams after the switch, and by spends of P2PQ outputs.
 2. After the switch, P2PQ outputs can be spent to P2PQ outputs, or into any post quantum shielded pool once one is enabled.
 3. Before the switch, P2PQ outputs are not enabled. This keeps the design from adding a new transparent payment type to today's Zcash. Whether to enable them earlier as optional cold storage is a separate decision for the community.
 
@@ -346,30 +348,31 @@ Grover: Hash160 preimages cost about 2^80 quantum queries per target, and BLAKE2
 
 ## 11. Costs
 
-Estimates to be replaced by measurements from the prototype:
+Sizes from the code, and timings measured in the lab on an Apple M3 Pro (docs/RESULTS.md):
 
 | Item | Size | Validation |
 |---|---|---|
-| Commitment | 32 bytes (or one 32 byte root for many) | one BLAKE2b at claim time |
-| Ironwood claim, per note | about 140 bytes (g_d, v, rho, rseed, flags) plus 32 bytes of sk per claim | 3 to 7 BLAKE2b compressions, 2 Pallas scalar multiplications, 2 Sinsemilla commitments, 2 index lookups |
-| Transparent HD claim | 64 byte node plus about 12 bytes of path per output | a few HMAC-SHA512 and secp256k1 multiplications per output |
-| Transparent never seen claim | 33 byte key per address | one Hash160 and an index lookup |
-| P2PQ spend | 7,856 byte SLH-DSA-128s signature | one SLH-DSA verification (milliseconds) |
-| Canary | about 40 bytes | one scalar multiplication |
+| Commitment | 32 bytes (or one 32 byte root for up to 2^16) | one BLAKE2b at claim time, plus a Merkle path under a root |
+| Ironwood claim, per note | 84 byte opening, plus 32 bytes of sk per claim | 1.99 to 4.01 ms: key derivation, note commitment and nullifier |
+| Transparent HD claim | 64 byte node, plus 48 bytes per output (outpoint and path) | 0.10 to 0.11 ms per output |
+| Transparent never seen claim | 33 or 65 byte key, plus a 36 byte outpoint per output | one Hash160 and a lookup in the revealed set |
+| P2PQ spend | 32 byte key and 7,856 byte SLH-DSA-SHA2-128s signature | 0.61 to 0.78 ms |
+| Canary | a curve id, a 32 byte scalar and a 32 byte bounty destination | one scalar multiplication |
+| Stamp | 32 bytes | one BLAKE2b; finding one takes 2^24 hashes on average, 5 to 7.5 s on one laptop core |
 
-Per block caps, set from the first lab measurements (docs/RESULTS.md): an Ironwood open check costs about 2.05 ms per note and an HD transparent check about 0.11 ms per output on an Apple M3 Pro. Proposed: at most 200 claimed Ironwood notes per block (about 0.41 s of single core work, in line with ZIP 218's 432 ms worst case block verification), at most 2,000 claimed transparent outputs per block (about 0.22 s), and at most 500 KB of claim data per block.
+Per block caps, from these measurements: at most 200 claimed shielded notes per block (about 0.40 s of single core work on a quiet machine, in line with the 432 ms worst case block verification that ZIP 218, status Proposed, gives for a block of 330 Orchard actions), at most 2,000 claimed transparent outputs per block (about 0.22 s), at most 500 KB of claim data per block, and at most 2,000 commitments in stamped bundles per block. The lab enforces all four. Open checks parallelize per note.
 
 ## 12. Interaction with other work
 
 1. **ZIP 2005.** The open tier checks exactly the derivations ZIP 2005 introduced, and the private tier is ZIP 2005's Recovery Statement. Nothing in ZIP 2005 changes.
 2. **zips#1302 (ZIP 2007).** Section 6.4 is the open form of the transparent proof of knowledge scoped there. Sections 6.3 and 6.5 add HD and registered recovery. A draft text for ZIP 2007 is in zips/.
-3. **ZIP 248.** Commitment, claim, canary and P2PQ bundles are new v7 bundle types. The ZIP 248 registry already lists a post quantum long term storage pool. The P2PQ landing could be that entry or sit beside it.
+3. **ZIP 248.** Commitment, claim, canary and P2PQ bundles are new v7 bundle types. ZIP 248 (Draft) names a post quantum long term storage pool among its potential future bundle types, with no type assigned. The P2PQ landing could become that entry or sit beside it.
 4. **Tachyon.** Tachyon notes will need their own recoverability argument. The claim framework takes new anchor types without changing its rules. Recovered value should be able to land directly in a post quantum shielded pool once one exists.
 5. **NU7.** 25 second blocks set the block counts used here. Nothing in NU7 conflicts.
 6. **ZIP 209.** Per pool turnstiles bound every claim.
-7. **ZIP 318.** Migration to Ironwood remains the first recommendation for every holder. This design is the safety net for those who do not migrate.
+7. **ZIP 318 (Draft).** It specifies a wallet migration from Orchard to Ironwood. Migration remains the first recommendation for every holder. This design is the safety net for those who do not migrate.
 8. **ZIP 312 (FROST).** FROST keys use the qsk branch (6.2).
-9. **Shielded assets.** ZIP 2005 already covers OrchardZSA notes. Claims would add an asset field if shielded assets are deployed.
+9. **Shielded assets.** ZIP 2005 states that its Recovery Protocol would also allow recovering notes made under the ZSA extension to the Orchard protocol (ZIPs 226 and 227), if that were deployed. Claims would then add an asset field.
 
 ## 13. Deployment in stages
 
@@ -383,7 +386,7 @@ Per block caps, set from the first lab measurements (docs/RESULTS.md): an Ironwo
 
 Settled by measurement, implementation or tests (details in RESULTS.md):
 
-1. Parameters: a commitment depth of 1,440 blocks; a dispute window of 103,680 blocks; per block caps of 200 Ironwood notes, 2,000 transparent outputs and 500 KB; a claim fee of 5,000 zatoshis per coin plus 1 per byte; a stamp target of 2^232, 2^24 BLAKE2b hashes or 5 to 7.5 seconds on one laptop core at the measured rates.
+1. Parameters: a commitment depth of 1,440 blocks; a dispute window of 103,680 blocks; per block caps of 200 shielded notes, 2,000 transparent outputs, 500 KB of claim data and 2,000 stamped commitments, all enforced in the lab; a first claim window of 622,080 blocks (180 days), later settlement epochs of 103,680 blocks (30 days) and a senior age of 1,261,440 blocks (one year); a claim fee of 5,000 zatoshis per coin plus 1 per byte; a stamp target of 2^232, 2^24 BLAKE2b hashes or 5 to 7.5 seconds on one laptop core at the measured rates.
 2. Class P is enabled. A leaked key gives only a weak claim, which an HD anchor overrides within the window.
 3. Type N registrations are kept as an option. They are implemented and tested for 0x02 Orchard, including a sender who registers the note first.
 4. Canary points: secp256k1 by RFC 9380 SSWU, and Pallas and Vesta by the existing hash to curve.
@@ -404,7 +407,7 @@ For review by protocol cryptographers:
 For the community:
 
 1. Settlement parameters: the first claim window (proposed 180 days) and `senior_age` (proposed one year). A holder who claims only after the first window shares only what it left, so the window should be long, and wallets should claim automatically when the switch is thrown.
-2. A finite claim period. An early draft of ZIP 2005 (Hopwood and Grigg, April 2025) planned a single dark consensus flag for the switch, a three year recovery window for Orchard after it, and the remaining value sent to the Network Sustainability Mechanism. A claim period of that kind would bound how long validators keep recovery state, and would return lost coins to issuance. Unclaimed value should go only to the Network Sustainability Mechanism. Nobody should be able to read the design as the network, or any party, benefiting from coins that holders failed to claim.
+2. A finite claim period. The original quantum recoverability draft (HackMD, owners Hopwood and Grigg, section "Decisions from R&D Meeting 2025-04-02", https://hackmd.io/fF6D7THmRDamvyAAsJN5yw, read 2026-10-24; not part of ZIP 2005 as published) planned a single dark consensus flag for the switch, a three year recovery window for Orchard after it, and the remaining value sent to the Network Sustainability Mechanism. A claim period of that kind would bound how long validators keep recovery state, and would return lost coins to issuance. Unclaimed value should go only to the Network Sustainability Mechanism. Nobody should be able to read the design as the network, or any party, benefiting from coins that holders failed to claim.
 3. Lockbox and funding stream keys.
 4. Funding of the canary bounty.
 5. Whether P2PQ outputs should be enabled before the switch as optional cold storage.
@@ -416,7 +419,7 @@ For the community:
 2. zips#1302, Quantum recoverability of a subset of the transparent protocol. https://github.com/zcash/zips/issues/1302
 3. ZIP 209, Prohibit Negative Shielded Chain Value Pool Balances. https://zips.z.cash/zip-0209
 4. ZIP 218, 25-second Block Target Spacing. https://zips.z.cash/zip-0218
-5. ZIP 229, Version 6 Transaction Format. https://zips.z.cash/zip-0229
+5. ZIP 224, Orchard Shielded Protocol. https://zips.z.cash/zip-0224
 6. ZIP 248, Extensible Transaction Format. https://zips.z.cash/zip-0248
 7. ZIP 2003, Disallow version 4 transactions. https://zips.z.cash/zip-2003
 8. ZIP 317, Proportional Transfer Fee Mechanism. https://zips.z.cash/zip-0317
@@ -428,4 +431,7 @@ For the community:
 14. ZIP 316, Unified Addresses and Unified Viewing Keys. https://zips.z.cash/zip-0316
 15. J. Bonneau and A. Miller, Fawkescoin: a cryptocurrency without public-key cryptography, Security Protocols Workshop 2014. https://jbonneau.com/doc/BM14-SPW-fawkescoin.pdf
 16. J. Stewart, I. Ilie, A. Zamyatin et al., Committing to quantum resistance, Royal Society Open Science 5(6):180410, 2018. https://eprint.iacr.org/2018/213
-17. Zcash Community Forum, Sapling withdraw-only discussion kickoff, topic 55223. https://forum.zcashcommunity.com/t/55223
+17. Zcash Community Forum, topic 55223, post 14 (Dev Ojha, 2026-04-06). https://forum.zcashcommunity.com/t/55223/14
+18. Zcash Community Forum, topic 49554, post 118 (Jack Grigg, 2025-07-26). https://forum.zcashcommunity.com/t/49554/118
+19. D. Hopwood and J. Grigg, Quantum recoverability (draft, HackMD), section "Decisions from R&D Meeting 2025-04-02", read 2026-10-24. https://hackmd.io/fF6D7THmRDamvyAAsJN5yw
+20. CVE-2019-7167, the BCTV14 counterfeiting vulnerability in Sprout. https://nvd.nist.gov/vuln/detail/CVE-2019-7167

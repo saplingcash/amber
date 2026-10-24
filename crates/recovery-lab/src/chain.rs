@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use zcash_recovery::anchor::{Anchor, AnchorClass, Terms};
 use zcash_recovery::canary::{check_canary, CanaryCurve};
-use zcash_recovery::hash::{blake2b_256, hash160, merkle_root_from_path, MerklePath};
+use zcash_recovery::hash::{blake2b_256, hash160, merkle_root_from_path, stamp_valid, MerklePath};
 use zcash_recovery::ironwood::{check_opening, check_opening_version, IronwoodOpening};
 use zcash_recovery::p2pq;
 use zcash_recovery::registry::{note_leaf, transparent_payload, Registration};
@@ -24,7 +24,8 @@ use zcash_recovery::Params;
 /// A block height.
 pub type Height = u32;
 
-/// The position of an item on chain, ordered by height, then transaction, then item.
+/// The position of an item on chain, ordered by height, then transaction,
+/// then item, then leaf (the index under a Merkle root, 0 for an unrooted item).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Position {
     /// Block height.
@@ -33,6 +34,8 @@ pub struct Position {
     pub tx: u32,
     /// Item index in the transaction.
     pub item: u32,
+    /// Leaf index under a rooted item.
+    pub leaf: u32,
 }
 
 /// A reference to a transaction output.
@@ -136,6 +139,8 @@ pub enum ClaimAnchor {
         anchor: Anchor,
         /// Position of the recovery commitment it opens.
         commitment: Position,
+        /// The commitment's Merkle path, when it sits under a rooted item.
+        path: Option<MerklePath>,
     },
     /// A type T registration, by the id of the transaction that made it.
     Registered {
@@ -213,10 +218,15 @@ pub enum Tx {
         /// Orchard outputs (value moved into the Orchard pool).
         outputs: Vec<IronwoodOutput>,
     },
-    /// Recovery commitments.
+    /// A commitment bundle.
     Commit {
-        /// The commitments.
+        /// Commitments, or Merkle roots of up to 2^16 commitments if `rooted`.
         commitments: Vec<[u8; 32]>,
+        /// Whether the items are Merkle roots (an aggregator's bundle).
+        rooted: bool,
+        /// A proof of work stamp, for a bundle that pays no fee. The lab does
+        /// not model fees, so an unstamped bundle stands for one that pays.
+        stamp: Option<[u8; 32]>,
     },
     /// A recovery claim.
     Claim(Claim),
@@ -270,7 +280,12 @@ impl Tx {
     pub fn claim_size(&self) -> Option<usize> {
         let Tx::Claim(c) = self else { return None };
         let anchor = match &c.anchor {
-            ClaimAnchor::Open { anchor, .. } => 1 + anchor.material().len() + 11 + 40,
+            ClaimAnchor::Open { anchor, path, .. } => {
+                1 + anchor.material().len()
+                    + 11
+                    + 40
+                    + path.as_ref().map_or(0, |p| 4 + 32 * p.siblings.len())
+            }
             ClaimAnchor::Registered { .. } => 32,
         };
         let items: usize = c
@@ -375,8 +390,14 @@ pub struct State {
     pub turnstile: Option<(u64, u64)>,
     /// Value claimed so far: (transparent, ironwood).
     pub claimed: (u64, u64),
-    /// First position of each recovery commitment.
+    /// Value paid out of the Orchard pool so far.
+    pub claimed_orchard: u64,
+    /// First position of each recovery commitment in an unrooted bundle.
     pub commitments: HashMap<[u8; 32], Position>,
+    /// First position of each Merkle root in a rooted bundle.
+    pub commitment_roots: HashMap<[u8; 32], Position>,
+    /// Claim and stamp usage of the block being built.
+    pub block_usage: BlockUsage,
     /// Registrations by transaction id.
     pub registrations: HashMap<[u8; 32], RegistrationRecord>,
     /// Earliest type T registration per address.
@@ -448,7 +469,33 @@ pub struct SettlementReport {
     pub junior: (u64, u64),
 }
 
+/// What the claims and stamped bundles in one block have used so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlockUsage {
+    /// The block's height.
+    pub height: Height,
+    /// Transparent outputs claimed.
+    pub transparent: u32,
+    /// Shielded notes claimed.
+    pub shielded: u32,
+    /// Bytes of claim data.
+    pub bytes: u32,
+    /// Commitments in stamped bundles.
+    pub stamped: u32,
+}
+
 impl State {
+    /// The usage of the block at `h`, reset when a new block starts.
+    fn usage(&mut self, h: Height) -> &mut BlockUsage {
+        if self.block_usage.height != h {
+            self.block_usage = BlockUsage {
+                height: h,
+                ..BlockUsage::default()
+            };
+        }
+        &mut self.block_usage
+    }
+
     fn new(params: Params, canary_targets: Vec<(CanaryCurve, Vec<u8>)>) -> Self {
         Self {
             height: 0,
@@ -464,7 +511,10 @@ impl State {
             pool_ironwood: 0,
             turnstile: None,
             claimed: (0, 0),
+            claimed_orchard: 0,
             commitments: HashMap::new(),
+            commitment_roots: HashMap::new(),
+            block_usage: BlockUsage::default(),
             registrations: HashMap::new(),
             first_registration: HashMap::new(),
             anchor_destination: HashMap::new(),
@@ -690,15 +740,41 @@ impl State {
                 }
                 Ok(())
             }
-            Tx::Commit { commitments } => {
+            Tx::Commit {
+                commitments,
+                rooted,
+                stamp,
+            } => {
                 if commitments.is_empty() || commitments.len() > 8 {
                     return Err(rule("a commitment bundle carries 1 to 8 commitments"));
                 }
+                if let Some(stamp) = stamp {
+                    let flags = (*rooted as u8) | 0b10;
+                    let mut body = vec![flags, commitments.len() as u8];
+                    for c in commitments {
+                        body.extend_from_slice(c);
+                    }
+                    if !stamp_valid(&body, stamp, self.params.stamp_target_log2) {
+                        return Err(rule("stamp does not meet the target"));
+                    }
+                    let cap = self.params.max_stamped_commitments_per_block;
+                    let usage = self.usage(h);
+                    usage.stamped += commitments.len() as u32;
+                    if usage.stamped > cap {
+                        return Err(rule("block cap on stamped commitments reached"));
+                    }
+                }
+                let map = if *rooted {
+                    &mut self.commitment_roots
+                } else {
+                    &mut self.commitments
+                };
                 for (i, c) in commitments.iter().enumerate() {
-                    self.commitments.entry(*c).or_insert(Position {
+                    map.entry(*c).or_insert(Position {
                         height: h,
                         tx: tx_index,
                         item: i as u32,
+                        leaf: 0,
                     });
                 }
                 Ok(())
@@ -799,17 +875,57 @@ impl State {
         if claim.items.is_empty() {
             return Err(rule("empty claim"));
         }
-        if claim.items.len() as u32 > self.params.max_claimed_coins_per_block {
-            return Err(rule("too many coins in one claim"));
+        let shielded = claim
+            .items
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i,
+                    ClaimItem::Ironwood(_) | ClaimItem::OrchardRegistered { .. }
+                )
+            })
+            .count() as u32;
+        let transparent = claim.items.len() as u32 - shielded;
+        let bytes = Tx::Claim(claim.clone()).claim_size().expect("a claim") as u32;
+        let p = self.params;
+        let usage = self.usage(h);
+        usage.shielded += shielded;
+        usage.transparent += transparent;
+        usage.bytes += bytes;
+        if usage.shielded > p.max_shielded_notes_per_block
+            || usage.transparent > p.max_transparent_coins_per_block
+            || usage.bytes > p.max_claim_bytes_per_block
+        {
+            return Err(rule("block cap on claims reached"));
         }
         let switch = self.switch_height.expect("switched");
         let (class, position) = match &claim.anchor {
-            ClaimAnchor::Open { anchor, commitment } => {
+            ClaimAnchor::Open {
+                anchor,
+                commitment,
+                path,
+            } => {
                 let c = anchor.commitment(&claim.dest, &claim.salt, &claim.terms);
-                let pos = *self
-                    .commitments
-                    .get(&c)
-                    .ok_or(rule("commitment not found"))?;
+                let pos = match path {
+                    None => *self
+                        .commitments
+                        .get(&c)
+                        .ok_or(rule("commitment not found"))?,
+                    Some(path) => {
+                        if path.siblings.len() > 16 {
+                            return Err(rule("a root covers at most 2^16 commitments"));
+                        }
+                        let root = merkle_root_from_path(&c, path);
+                        let item = *self
+                            .commitment_roots
+                            .get(&root)
+                            .ok_or(rule("commitment not found under a root"))?;
+                        Position {
+                            leaf: path.index,
+                            ..item
+                        }
+                    }
+                };
                 if pos != *commitment {
                     return Err(rule("commitment position does not match"));
                 }
@@ -952,6 +1068,14 @@ impl State {
                     let (value, script) = self.transparent_coin(outpoint, switch)?;
                     if self.revealed.contains(pre) {
                         return Err(rule("preimage was revealed on chain before the switch"));
+                    }
+                    // P2SH-wrapped P2PK: the key inside must not be revealed either.
+                    if pre.len() == 35
+                        && pre[0] == 0x21
+                        && pre[34] == 0xac
+                        && self.revealed.contains(&pre[1..34])
+                    {
+                        return Err(rule("the key inside the redeem script was revealed"));
                     }
                     check_preimage(pre, &script)?;
                     coins.push((Coin::Transparent(*outpoint), value, false));
@@ -1112,6 +1236,7 @@ impl State {
                 height: h,
                 tx: tx_index,
                 item: 0,
+                leaf: 0,
             });
         }
         if let Registration::Transparent(_) = reg {
@@ -1129,6 +1254,7 @@ impl State {
                     height: h,
                     tx: tx_index,
                     item: 0,
+                    leaf: 0,
                 },
                 registration: reg,
                 addresses: spent_addresses,
@@ -1260,7 +1386,11 @@ impl State {
                     );
                 }
                 self.claim_fees += fee;
-                self.claimed.1 += payout;
+                if orchard {
+                    self.claimed_orchard += payout;
+                } else {
+                    self.claimed.1 += payout;
+                }
                 self.shielded_settled.insert(*coin);
                 self.shielded_pending.remove(coin);
             }

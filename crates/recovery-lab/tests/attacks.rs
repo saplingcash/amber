@@ -1,5 +1,6 @@
-//! Every attack in DESIGN.md section 10, played by an adversary that can
-//! compute discrete logarithms: it is handed the private key of every public
+//! The attacks in DESIGN.md section 10 that a lab can play (censorship and
+//! spam are bounded by the caps tested here, not simulated), by an adversary
+//! that can compute discrete logarithms: it is handed the private key of every public
 //! key that appeared, and the account node behind Bob's leaked viewing key.
 
 use recovery_lab::chain::{
@@ -8,9 +9,10 @@ use recovery_lab::chain::{
 use recovery_lab::scenario::{Landing, World, LAB_PARAMS, ZEC};
 use recovery_lab::wallet::TransparentKey;
 use zcash_recovery::canary::CanaryCurve;
+use zcash_recovery::hash::{find_stamp, hash160, merkle_path, merkle_root, stamp_valid};
 use zcash_recovery::ironwood::IronwoodOpening;
 use zcash_recovery::registry::{transparent_payload, Registration};
-use zcash_recovery::transparent::{ExtendedPrivateKey, HARDENED};
+use zcash_recovery::transparent::{ExtendedPrivateKey, Script, HARDENED};
 use zcash_recovery::{Anchor, Params, Terms};
 
 fn commit_and_wait(w: &mut World, anchor: &Anchor, dest: [u8; 32]) -> ([u8; 32], Position) {
@@ -25,6 +27,7 @@ fn commit_and_wait(w: &mut World, anchor: &Anchor, dest: [u8; 32]) -> ([u8; 32],
             height: h,
             tx: i,
             item: 0,
+            leaf: 0,
         },
     )
 }
@@ -37,7 +40,11 @@ fn claim(
     items: Vec<ClaimItem>,
 ) -> Tx {
     Tx::Claim(Claim {
-        anchor: ClaimAnchor::Open { anchor, commitment },
+        anchor: ClaimAnchor::Open {
+            anchor,
+            commitment,
+            path: None,
+        },
         dest,
         salt,
         items,
@@ -249,6 +256,7 @@ fn front_running_a_reveal_fails() {
         height: h,
         tx: i,
         item: 0,
+        leaf: 0,
     };
 
     // Too young now.
@@ -292,6 +300,7 @@ fn a_shallow_reorg_does_not_help_a_front_runner() {
         height: h,
         tx: i,
         item: 0,
+        leaf: 0,
     };
     let r = w.lab.mine_with(
         vec![],
@@ -727,6 +736,8 @@ fn claim_note(
     let salt = cw.rng.bytes32();
     let ctx = Tx::Commit {
         commitments: vec![anchor.commitment(&dest, &salt, &Terms::NONE)],
+        rooted: false,
+        stamp: None,
     };
     let ctxid = ctx.txid();
     assert!(cw.lab.mine_with(vec![], vec![ctx]).is_empty());
@@ -736,6 +747,7 @@ fn claim_note(
         height: h,
         tx: i,
         item: 0,
+        leaf: 0,
     };
     let tx = claim(
         anchor,
@@ -850,12 +862,259 @@ fn a_claim_after_the_first_window_shares_only_what_is_left() {
 }
 
 #[test]
-fn proposed_parameters_work_end_to_end() {
-    let mut w = World::after_switch(Params::PROPOSED);
-    let (tx, _, _) = alice_claim(&mut w);
+fn proposed_parameters_open_a_commitment_exactly_at_its_depth() {
+    // The full settlement under the proposed 180 day window is exercised with
+    // LAB_PARAMS; here the proposed commitment depth is checked to the block.
+    let p = Params::PROPOSED;
+    let mut w = World::after_switch(p);
+    let anchor = Anchor::IronwoodSk(w.alice.sk);
+    let dest = w.alice_landing.dest;
+    let (ctx, salt) = w.commit(&anchor, dest);
+    let ctxid = ctx.txid();
+    assert!(w.lab.mine_with(vec![], vec![ctx]).is_empty());
+    let (h, i) = w.lab.find(&ctxid).unwrap();
+    let pos = Position {
+        height: h,
+        tx: i,
+        item: 0,
+        leaf: 0,
+    };
+    let items: Vec<ClaimItem> = w
+        .alice_notes
+        .iter()
+        .map(|n| ClaimItem::Ironwood(n.opening.clone()))
+        .collect();
+    let tx = claim(anchor, pos, dest, salt, items);
+    w.lab.mine_empty(p.commit_depth - 2);
+    // The next block is one short of the depth.
+    rejected_with(w.lab.mine_with(vec![], vec![tx.clone()]), "not deep enough");
     let r = w.lab.mine_with(vec![], vec![tx]);
     assert!(r.is_empty(), "{r:?}");
-    assert!(w.lab.height() > Params::PROPOSED.commit_depth);
+    assert_eq!(w.lab.height(), h + p.commit_depth);
+}
+
+#[test]
+fn per_block_caps_bound_the_claims_in_a_block() {
+    // Alice's claim has two Ironwood notes and 318 bytes of claim data.
+    let p = Params {
+        max_shielded_notes_per_block: 1,
+        ..LAB_PARAMS
+    };
+    let mut w = World::after_switch(p);
+    let (tx, _, _) = alice_claim(&mut w);
+    rejected_with(w.lab.mine_with(vec![], vec![tx]), "block cap on claims");
+
+    let p = Params {
+        max_claim_bytes_per_block: 300,
+        ..LAB_PARAMS
+    };
+    let mut w = World::after_switch(p);
+    let (tx, _, _) = alice_claim(&mut w);
+    rejected_with(w.lab.mine_with(vec![], vec![tx]), "block cap on claims");
+
+    // Two transparent outputs per block: Bob's two outputs fill the block, so
+    // Carol's claim waits for the next one.
+    let p = Params {
+        max_transparent_coins_per_block: 2,
+        ..LAB_PARAMS
+    };
+    let mut w = World::after_switch(p);
+    let bob = Anchor::TransparentHd {
+        key: w.bob.coin_node.key,
+        chain_code: w.bob.coin_node.chain_code,
+    };
+    let bob_dest = w.bob_landing.dest;
+    let (bob_salt, bob_pos) = commit_and_wait(&mut w, &bob, bob_dest);
+    let carol = Anchor::TransparentPreimage(w.carol.0.public.to_vec());
+    let carol_dest = w.carol_landing.dest;
+    let (carol_salt, carol_pos) = commit_and_wait(&mut w, &carol, carol_dest);
+    let bob_tx = claim(
+        bob,
+        bob_pos,
+        bob_dest,
+        bob_salt,
+        vec![
+            ClaimItem::TransparentHd {
+                outpoint: w.bob_revealed.0,
+                path: w.bob_revealed.1,
+            },
+            ClaimItem::TransparentHd {
+                outpoint: w.bob_unrevealed.0,
+                path: w.bob_unrevealed.1,
+            },
+        ],
+    );
+    let carol_tx = claim(
+        carol,
+        carol_pos,
+        carol_dest,
+        carol_salt,
+        vec![ClaimItem::Transparent {
+            outpoint: w.carol.1,
+        }],
+    );
+    rejected_with(
+        w.lab.mine_with(vec![], vec![bob_tx, carol_tx.clone()]),
+        "block cap on claims",
+    );
+    assert!(w.lab.mine_with(vec![], vec![carol_tx]).is_empty());
+}
+
+#[test]
+fn an_aggregators_rooted_bundle_opens_with_a_merkle_path() {
+    let mut w = World::after_switch(LAB_PARAMS);
+    let anchor = Anchor::IronwoodSk(w.alice.sk);
+    let dest = w.alice_landing.dest;
+    let salt = w.rng.bytes32();
+    let mine = anchor.commitment(&dest, &salt, &Terms::NONE);
+    // The aggregator sees only commitments: Alice's and three other holders'.
+    let leaves = vec![mine, w.rng.bytes32(), w.rng.bytes32(), w.rng.bytes32()];
+    let root = merkle_root(&leaves);
+    let ctx = Tx::Commit {
+        commitments: vec![root],
+        rooted: true,
+        stamp: None,
+    };
+    let ctxid = ctx.txid();
+    assert!(w.lab.mine_with(vec![], vec![ctx]).is_empty());
+    let (h, i) = w.lab.find(&ctxid).unwrap();
+    w.lab.mine_empty(LAB_PARAMS.commit_depth);
+    let pos = Position {
+        height: h,
+        tx: i,
+        item: 0,
+        leaf: 0,
+    };
+    let items: Vec<ClaimItem> = w
+        .alice_notes
+        .iter()
+        .map(|n| ClaimItem::Ironwood(n.opening.clone()))
+        .collect();
+    let with_path = |path| {
+        Tx::Claim(Claim {
+            anchor: ClaimAnchor::Open {
+                anchor: anchor.clone(),
+                commitment: pos,
+                path,
+            },
+            dest,
+            salt,
+            terms: Terms::NONE,
+            items: items.clone(),
+        })
+    };
+    // Without the path, or with another leaf's path, the commitment is not found.
+    rejected_with(
+        w.lab.mine_with(vec![], vec![with_path(None)]),
+        "commitment not found",
+    );
+    rejected_with(
+        w.lab
+            .mine_with(vec![], vec![with_path(merkle_path(&leaves, 1))]),
+        "commitment not found under a root",
+    );
+    let r = w
+        .lab
+        .mine_with(vec![], vec![with_path(merkle_path(&leaves, 0))]);
+    assert!(r.is_empty(), "{r:?}");
+}
+
+#[test]
+fn fee_free_bundles_need_a_stamp_that_meets_the_target() {
+    let p = Params {
+        max_stamped_commitments_per_block: 1,
+        ..LAB_PARAMS
+    };
+    let mut w = World::after_switch(p);
+    let bundle = |w: &mut World| {
+        let c = w.rng.bytes32();
+        let mut body = vec![0b10u8, 1];
+        body.extend_from_slice(&c);
+        (c, body)
+    };
+    let (c, body) = bundle(&mut w);
+    let mut bad = [0u8; 32];
+    for n in 0u64.. {
+        bad[..8].copy_from_slice(&n.to_le_bytes());
+        if !stamp_valid(&body, &bad, p.stamp_target_log2) {
+            break;
+        }
+    }
+    let stamped = |c, stamp| Tx::Commit {
+        commitments: vec![c],
+        rooted: false,
+        stamp: Some(stamp),
+    };
+    rejected_with(
+        w.lab.mine_with(vec![], vec![stamped(c, bad)]),
+        "stamp does not meet the target",
+    );
+    let good = find_stamp(&body, p.stamp_target_log2);
+    let (c2, body2) = bundle(&mut w);
+    let good2 = find_stamp(&body2, p.stamp_target_log2);
+    // One stamped commitment per block here: the second waits.
+    rejected_with(
+        w.lab
+            .mine_with(vec![], vec![stamped(c, good), stamped(c2, good2)]),
+        "block cap on stamped commitments",
+    );
+    assert!(w.lab.mine_with(vec![], vec![stamped(c2, good2)]).is_empty());
+    assert!(w.lab.state().commitments.contains_key(&c));
+}
+
+#[test]
+fn a_p2sh_wrapped_key_that_was_revealed_is_not_an_anchor() {
+    let mut w = World::before_switch(LAB_PARAMS);
+    // Erin's key was revealed by a P2PKH spend. Coins also sit under a
+    // P2SH-wrapped P2PK of her key, a P2SH-wrapped P2PKH of it, and a
+    // P2SH-wrapped P2PK of a key that never appeared.
+    let erin_pk = w.erin.0.public.to_vec();
+    let fresh = TransparentKey::random(&mut w.rng);
+    let p2pk = |pk: &[u8]| {
+        let mut s = vec![0x21];
+        s.extend_from_slice(pk);
+        s.push(0xac);
+        s
+    };
+    let mut p2pkh = vec![0x76, 0xa9, 0x14];
+    p2pkh.extend_from_slice(&hash160(&erin_pk));
+    p2pkh.extend_from_slice(&[0x88, 0xac]);
+    let scripts = [p2pk(&erin_pk), p2pkh, p2pk(&fresh.public)];
+    let fund = w.lab.mine_funding(
+        scripts
+            .iter()
+            .map(|s| TxOut::Transparent {
+                value: ZEC,
+                script: Script::P2sh(hash160(s)),
+            })
+            .collect(),
+        vec![],
+    );
+    w.throw_canary();
+    let dest = Landing::new(&mut w.rng).dest;
+    for (index, script) in scripts.iter().enumerate() {
+        let anchor = Anchor::TransparentPreimage(script.clone());
+        let (salt, pos) = commit_and_wait(&mut w, &anchor, dest);
+        let tx = claim(
+            anchor,
+            pos,
+            dest,
+            salt,
+            vec![ClaimItem::Transparent {
+                outpoint: recovery_lab::chain::OutPoint {
+                    txid: fund,
+                    index: index as u32,
+                },
+            }],
+        );
+        let r = w.lab.mine_with(vec![], vec![tx]);
+        if index == 0 {
+            rejected_with(r, "the key inside the redeem script was revealed");
+        } else {
+            // The ZIP does not check the key behind a wrapped P2PKH's hash.
+            assert!(r.is_empty(), "{r:?}");
+        }
+    }
 }
 
 #[test]
@@ -881,6 +1140,8 @@ fn claims_cannot_be_malleated_and_payment_terms_are_bound() {
     let salt = w.rng.bytes32();
     let ctx = Tx::Commit {
         commitments: vec![anchor.commitment(&dest, &salt, &terms)],
+        rooted: false,
+        stamp: None,
     };
     let ctxid = ctx.txid();
     assert!(w.lab.mine_with(vec![], vec![ctx]).is_empty());
@@ -889,12 +1150,14 @@ fn claims_cannot_be_malleated_and_payment_terms_are_bound() {
         height: h,
         tx: i,
         item: 0,
+        leaf: 0,
     };
     w.lab.mine_empty(LAB_PARAMS.commit_depth);
     let honest = Claim {
         anchor: ClaimAnchor::Open {
             anchor: anchor.clone(),
             commitment: pos,
+            path: None,
         },
         dest,
         salt,

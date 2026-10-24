@@ -23,7 +23,12 @@ use crate::wallet::{HdWallet, HeldNote, IronwoodWallet, TransparentKey};
 pub const LAB_PARAMS: Params = Params {
     commit_depth: 6,
     dispute_window: 30,
-    max_claimed_coins_per_block: 2000,
+    max_transparent_coins_per_block: 2000,
+    max_shielded_notes_per_block: 200,
+    max_claim_bytes_per_block: 500_000,
+    max_stamped_commitments_per_block: 2000,
+    // An easy target, so stamps are quick to find in tests.
+    stamp_target_log2: 244,
     claim_fee_per_coin: 5000,
     claim_fee_per_byte: 1,
     claim_window: 200,
@@ -347,6 +352,8 @@ impl World {
         (
             Tx::Commit {
                 commitments: vec![anchor.commitment(&dest, &salt, &zcash_recovery::Terms::NONE)],
+                rooted: false,
+                stamp: None,
             },
             salt,
         )

@@ -30,8 +30,18 @@ pub struct Params {
     pub commit_depth: u32,
     /// Maturity of pending claims backed by class R or class P anchors.
     pub dispute_window: u32,
-    /// Maximum number of claimed coins per block.
-    pub max_claimed_coins_per_block: u32,
+    /// Maximum number of transparent outputs claimed per block.
+    pub max_transparent_coins_per_block: u32,
+    /// Maximum number of shielded notes (Ironwood, or Orchard through a type N
+    /// registration) claimed per block. Each costs an open check of about 2 ms.
+    pub max_shielded_notes_per_block: u32,
+    /// Maximum bytes of claim data per block.
+    pub max_claim_bytes_per_block: u32,
+    /// Maximum commitments per block in stamped (fee free) bundles.
+    pub max_stamped_commitments_per_block: u32,
+    /// A stamp hash, read as a little-endian integer, must be below
+    /// `2^stamp_target_log2`.
+    pub stamp_target_log2: u32,
     /// Consensus claim fee per claimed coin, in zatoshis.
     pub claim_fee_per_coin: u64,
     /// Consensus claim fee per byte of claim data, in zatoshis.
@@ -49,14 +59,20 @@ pub struct Params {
 }
 
 impl Params {
-    /// The values proposed in the design, for 25-second blocks.
+    /// The values proposed in the design, for 25-second blocks (3,456 a day):
+    /// a 10 hour commitment depth, a 30 day dispute window and settlement
+    /// epoch, a 180 day first claim window and a one year senior age.
     pub const PROPOSED: Params = Params {
         commit_depth: 1440,
         dispute_window: 103_680,
-        max_claimed_coins_per_block: 2000,
+        max_transparent_coins_per_block: 2000,
+        max_shielded_notes_per_block: 200,
+        max_claim_bytes_per_block: 500_000,
+        max_stamped_commitments_per_block: 2000,
+        stamp_target_log2: crate::hash::STAMP_TARGET_LOG2,
         claim_fee_per_coin: 5000,
         claim_fee_per_byte: 1,
-        claim_window: 518_400,
+        claim_window: 622_080,
         settlement_epoch: 103_680,
         senior_age: 1_261_440,
     };

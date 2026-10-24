@@ -18,7 +18,9 @@ use std::time::Instant;
 
 use recovery_lab::rng::DetRng;
 use recovery_lab::wallet::{HdWallet, IronwoodWallet};
-use recovery_methods::{IRONWOOD_ELF, IRONWOOD_ID, SEED_ELF, SEED_ID, TRANSPARENT_KEY_ELF, TRANSPARENT_KEY_ID};
+use recovery_methods::{
+    IRONWOOD_ELF, IRONWOOD_ID, SEED_ELF, SEED_ID, TRANSPARENT_KEY_ELF, TRANSPARENT_KEY_ID,
+};
 use recovery_private_types::*;
 use risc0_zkvm::{default_prover, ExecutorEnv, InnerReceipt, ProverOpts, Receipt};
 use serde::{de::DeserializeOwned, Serialize};
@@ -64,7 +66,10 @@ fn prove<I: Serialize, O: DeserializeOwned>(
     builder.write(input).expect("write");
     if let Ok(po2) = std::env::var("RECOVERY_SEGMENT_PO2") {
         let po2: u32 = po2.parse().expect("RECOVERY_SEGMENT_PO2 is a number");
-        assert!((16..=22).contains(&po2), "RECOVERY_SEGMENT_PO2 must be 16 to 22");
+        assert!(
+            (16..=22).contains(&po2),
+            "RECOVERY_SEGMENT_PO2 must be 16 to 22"
+        );
         builder.segment_limit_po2(po2);
     }
     let env = builder.build().expect("env");
@@ -101,31 +106,54 @@ fn transparent_key(rng: &mut DetRng, real: bool) -> Report {
         "transparent-key",
         TRANSPARENT_KEY_ELF,
         TRANSPARENT_KEY_ID,
-        &TransparentKeyInput { secret: key.secret, dest },
+        &TransparentKeyInput {
+            secret: key.secret,
+            dest,
+        },
         real,
     );
     assert_eq!(out.pubkey_hash, hash160(&key.public));
     assert_eq!(out.dest, dest);
-    assert_eq!(out.key_tag, Anchor::TransparentPreimage(key.public.to_vec()).key_tag());
+    assert_eq!(
+        out.key_tag,
+        Anchor::TransparentPreimage(key.public.to_vec()).key_tag()
+    );
     r
 }
 
 fn seed(rng: &mut DetRng, real: bool) -> Report {
     let w = HdWallet::new(rng);
-    let path = HdPath { account: 0, change: 0, index: 3 };
+    let path = HdPath {
+        account: 0,
+        change: 0,
+        index: 3,
+    };
     let dest = rng.bytes32();
     let (out, r): (SeedOutput, _) = prove(
         "seed",
         SEED_ELF,
         SEED_ID,
-        &SeedInput { seed: w.seed.clone(), account: path.account, change: path.change, index: path.index, dest },
+        &SeedInput {
+            seed: w.seed.clone(),
+            account: path.account,
+            change: path.change,
+            index: path.index,
+            dest,
+        },
         real,
     );
-    let leaf = w.coin_node.derive(&[path.account | HARDENED, path.change, path.index]).unwrap();
+    let leaf = w
+        .coin_node
+        .derive(&[path.account | HARDENED, path.change, path.index])
+        .unwrap();
     assert_eq!(out.pubkey_hash, hash160(&leaf.public_key().unwrap()));
     assert_eq!(
         out.key_tag,
-        Anchor::TransparentHd { key: w.coin_node.key, chain_code: w.coin_node.chain_code }.key_tag()
+        Anchor::TransparentHd {
+            key: w.coin_node.key,
+            chain_code: w.coin_node.chain_code
+        }
+        .key_tag()
     );
     r
 }
@@ -196,9 +224,13 @@ fn main() {
     if which == "ironwood" || all {
         reports.push(ironwood(&mut rng, real));
     }
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(0);
     if real {
-        println!("Private recovery statements, REAL succinct receipts ({threads} threads available):");
+        println!(
+            "Private recovery statements, REAL succinct receipts ({threads} threads available):"
+        );
     } else {
         println!("Private recovery statements, DEV MODE: fake receipts, timings meaningless:");
     }

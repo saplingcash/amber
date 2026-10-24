@@ -16,6 +16,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
+      - name: Format of the private tier (its own workspace)
+        run: rustfmt --check --edition 2021 $(git ls-files 'crates/recovery-private/*.rs')
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --release
       - name: Vectors are up to date

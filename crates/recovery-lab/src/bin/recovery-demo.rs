@@ -31,6 +31,7 @@ fn commit(w: &mut World, anchor: &Anchor, dest: [u8; 32]) -> ([u8; 32], Position
             height: h,
             tx: i,
             item: 0,
+            leaf: 0,
         },
     )
 }
@@ -43,7 +44,11 @@ fn claim_tx(
     items: Vec<ClaimItem>,
 ) -> Tx {
     Tx::Claim(Claim {
-        anchor: ClaimAnchor::Open { anchor, commitment },
+        anchor: ClaimAnchor::Open {
+            anchor,
+            commitment,
+            path: None,
+        },
         dest,
         salt,
         items,

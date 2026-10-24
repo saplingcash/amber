@@ -15,10 +15,15 @@ fn main() {
     let input: IronwoodInput = env::read();
     let sk = Option::<SpendingKey>::from(SpendingKey::from_bytes(input.sk)).expect("valid sk");
     let fvk = FullViewingKey::from(&sk);
-    let scope = if input.internal { Scope::Internal } else { Scope::External };
+    let scope = if input.internal {
+        Scope::Internal
+    } else {
+        Scope::External
+    };
     let recipient = fvk.address(Diversifier::from_bytes(input.diversifier), scope);
     let rho = Option::<Rho>::from(Rho::from_bytes(&input.rho)).expect("valid rho");
-    let rseed = Option::<RandomSeed>::from(RandomSeed::from_bytes(input.rseed, &rho)).expect("valid rseed");
+    let rseed =
+        Option::<RandomSeed>::from(RandomSeed::from_bytes(input.rseed, &rho)).expect("valid rseed");
     let note = Option::<Note>::from(Note::from_parts(
         recipient,
         NoteValue::from_raw(input.value),

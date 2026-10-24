@@ -507,7 +507,7 @@ query in superposition. Every bound below is a generic search bound.
    600 blocks.
 4. A4. The switch is set before the adversary has spent the outputs it wants.
 
-## Claims
+## Security claims
 
 1. **HD theft.** Under A1 and A3, an adversary that does not know the node
    m/44'/133' of a wallet cannot make an HD claim for that wallet's outputs,
@@ -611,7 +611,7 @@ by the multisig itself while that was still secure.
 
 ## Why HD outranks registration
 
-See item 3 of [Claims](#claims-1).
+See item 3 of [Security claims](#security-claims).
 
 ## The revealed script set
 
@@ -693,6 +693,9 @@ The `recovery-private` crate prototypes the private form.
 4. Lockbox and funding stream recipients.
 5. Whether a finite claim period should end recovery, with unclaimed value
    sent to the Network Sustainability Mechanism.
+6. The companion ZIPs this one relies on: canary curve identifiers, suites and
+   the bounty pool; the Ironwood anchor (type 0x01); and recovery of shielded
+   notes, including settlement against counterfeit value.
 
 
 # References
