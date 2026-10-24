@@ -18,7 +18,9 @@ use zcash_recovery::hash::{blake2b_256, hash160, merkle_root_from_path, stamp_va
 use zcash_recovery::ironwood::{check_opening, check_opening_version, IronwoodOpening};
 use zcash_recovery::p2pq;
 use zcash_recovery::registry::{note_leaf, transparent_payload, Registration};
-use zcash_recovery::transparent::{check_hd, check_preimage, ExtendedPrivateKey, HdPath, Script};
+use zcash_recovery::transparent::{
+    check_hd, check_preimage, public_key_encodings, ExtendedPrivateKey, HdPath, Script,
+};
 use zcash_recovery::Params;
 
 /// A block height.
@@ -284,7 +286,7 @@ impl Tx {
                 1 + anchor.material().len()
                     + 11
                     + 40
-                    + path.as_ref().map_or(0, |p| 4 + 32 * p.siblings.len())
+                    + path.as_ref().map_or(0, |p| 1 + 32 * p.siblings.len())
             }
             ClaimAnchor::Registered { .. } => 32,
         };
@@ -496,6 +498,13 @@ impl State {
         &mut self.block_usage
     }
 
+    /// Marks a public key as revealed in every encoding of its point.
+    fn reveal_key(&mut self, pk: &[u8]) {
+        for e in public_key_encodings(pk) {
+            self.revealed.insert(e);
+        }
+    }
+
     fn new(params: Params, canary_targets: Vec<(CanaryCurve, Vec<u8>)>) -> Self {
         Self {
             height: 0,
@@ -622,7 +631,7 @@ impl State {
                         .map_err(|_| rule("bad signature"))?;
                     value_in += value;
                     spent_addresses.push(script.clone());
-                    self.revealed.insert(input.public_key.clone());
+                    self.reveal_key(&input.public_key);
                 }
                 for nf in ironwood_spends {
                     if !self.ironwood_nf.insert(*nf) {
@@ -712,7 +721,7 @@ impl State {
                 self.pool_transparent -= value;
                 self.revealed.insert(redeem_script.clone());
                 for key in &keys {
-                    self.revealed.insert(key.clone());
+                    self.reveal_key(key);
                 }
                 for (i, o) in outputs.iter().enumerate() {
                     if let TxOut::P2pq { .. } = o {
@@ -912,8 +921,8 @@ impl State {
                         .get(&c)
                         .ok_or(rule("commitment not found"))?,
                     Some(path) => {
-                        if path.siblings.len() > 16 {
-                            return Err(rule("a root covers at most 2^16 commitments"));
+                        if path.siblings.len() > 16 || (path.index >> path.siblings.len()) != 0 {
+                            return Err(rule("a root covers at most 2^16 commitments, and the leaf index must fit the path"));
                         }
                         let root = merkle_root_from_path(&c, path);
                         let item = *self
@@ -1469,12 +1478,19 @@ impl Lab {
 
     /// Adds a transaction to the mempool if it would be valid in the next block.
     pub fn submit(&mut self, tx: Tx) -> Result<(), Reject> {
+        // Replay the mempool as mining would: each transaction on a copy, kept
+        // only if it applies.
         let mut trial = self.next_state();
         let h = trial.height;
-        for (i, t) in self.mempool.iter().enumerate() {
-            let _ = trial.apply(t, h, i as u32 + 1);
+        let mut index = 1u32;
+        for t in &self.mempool {
+            let mut next = trial.clone();
+            if next.apply(t, h, index).is_ok() {
+                trial = next;
+                index += 1;
+            }
         }
-        trial.apply(&tx, h, self.mempool.len() as u32 + 1)?;
+        trial.apply(&tx, h, index)?;
         self.mempool.push(tx);
         Ok(())
     }

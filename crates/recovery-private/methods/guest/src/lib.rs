@@ -64,9 +64,7 @@ pub fn merkle_root(leaf: &[u8; 32], index: u32, siblings: &[[u8; 32]]) -> [u8; 3
 pub fn public_key(secret: &[u8; 32]) -> [u8; 33] {
     let s: Scalar = *Option::<NonZeroScalar>::from(NonZeroScalar::from_repr((*secret).into()))
         .expect("valid private key");
-    let p = (ProjectivePoint::GENERATOR * s)
-        .to_affine()
-        .to_encoded_point(true);
+    let p = (ProjectivePoint::GENERATOR * s).to_affine().to_encoded_point(true);
     p.as_bytes().try_into().expect("33 bytes")
 }
 
@@ -85,10 +83,7 @@ impl Xprv {
         let mut mac = Hmac::<Sha512>::new_from_slice(b"Bitcoin seed").expect("key");
         mac.update(seed);
         let i = mac.finalize().into_bytes();
-        Self {
-            key: i[..32].try_into().unwrap(),
-            chain_code: i[32..].try_into().unwrap(),
-        }
+        Self { key: i[..32].try_into().unwrap(), chain_code: i[32..].try_into().unwrap() }
     }
 
     /// CKDpriv.
@@ -107,9 +102,6 @@ impl Xprv {
         let parent = Option::<Scalar>::from(Scalar::from_repr(self.key.into())).expect("valid key");
         let child = il + parent;
         assert!(!bool::from(child.is_zero()), "zero child key");
-        Self {
-            key: child.to_bytes().into(),
-            chain_code: i[32..].try_into().unwrap(),
-        }
+        Self { key: child.to_bytes().into(), chain_code: i[32..].try_into().unwrap() }
     }
 }

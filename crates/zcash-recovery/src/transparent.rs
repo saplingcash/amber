@@ -141,16 +141,23 @@ pub fn check_hd(anchor: &ExtendedPrivateKey, path: &HdPath, script: &Script) -> 
 
 /// The redeem script forms accepted as preimage anchors for P2SH outputs.
 pub fn is_allowed_p2sh_redeem_script(s: &[u8]) -> bool {
-    // <33-byte compressed pubkey> OP_CHECKSIG
-    let p2pk = s.len() == 35 && s[0] == 0x21 && s[34] == 0xac;
-    // OP_DUP OP_HASH160 <20> OP_EQUALVERIFY OP_CHECKSIG
-    let p2pkh = s.len() == 25
-        && s[0] == 0x76
-        && s[1] == 0xa9
-        && s[2] == 0x14
-        && s[23] == 0x88
-        && s[24] == 0xac;
-    p2pk || p2pkh
+    // <33-byte compressed pubkey> OP_CHECKSIG. A wrapped P2PKH script is not
+    // allowed: it is the same bytes as a P2PKH output script, so anyone who
+    // has seen the key hash on chain could rebuild it.
+    s.len() == 35 && s[0] == 0x21 && s[34] == 0xac
+}
+
+/// Every SEC1 encoding of the point in `pk` (compressed and uncompressed).
+/// A revealed key is revealed in all of them, since either one gives the other.
+/// Returns just `pk` if it is not a valid point.
+pub fn public_key_encodings(pk: &[u8]) -> Vec<Vec<u8>> {
+    match k256::PublicKey::from_sec1_bytes(pk) {
+        Ok(p) => vec![
+            p.to_encoded_point(true).as_bytes().to_vec(),
+            p.to_encoded_point(false).as_bytes().to_vec(),
+        ],
+        Err(_) => vec![pk.to_vec()],
+    }
 }
 
 /// Whether `s` is a 33-byte compressed (0x02, 0x03) or 65-byte uncompressed
@@ -250,6 +257,18 @@ mod tests {
         let uncompressed = uncompressed_public_key(&secret).unwrap();
         assert!(check_preimage(&uncompressed, &Script::P2pkh(hash160(&uncompressed))).is_ok());
         assert!(check_preimage(&uncompressed, &Script::P2pkh(hash160(&pk))).is_err());
+        // Both encodings of a point are known once either is.
+        let both = public_key_encodings(&pk);
+        assert!(both.contains(&pk.to_vec()) && both.contains(&uncompressed.to_vec()));
+        // A wrapped P2PKH redeem script is not an allowed form: it equals the
+        // P2PKH output script of the same key hash.
+        let mut wrapped = vec![0x76, 0xa9, 0x14];
+        wrapped.extend_from_slice(&hash160(&pk));
+        wrapped.extend_from_slice(&[0x88, 0xac]);
+        assert_eq!(
+            check_preimage(&wrapped, &Script::P2sh(hash160(&wrapped))),
+            Err(Error::AnchorMismatch)
+        );
         // A 1 of 1 bare multisig redeem script is not an allowed form.
         let mut multisig = vec![0x51, 0x21];
         multisig.extend_from_slice(&pk);

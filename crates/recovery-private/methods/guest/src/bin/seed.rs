@@ -8,9 +8,7 @@ use risc0_zkvm::guest::env;
 fn main() {
     let input: SeedInput = env::read();
     assert!(input.account < HARDENED && input.change < HARDENED && input.index < HARDENED);
-    let coin = Xprv::master(&input.seed)
-        .child(44 | HARDENED)
-        .child(133 | HARDENED);
+    let coin = Xprv::master(&input.seed).child(44 | HARDENED).child(133 | HARDENED);
     let leaf = coin
         .child(input.account | HARDENED)
         .child(input.change)

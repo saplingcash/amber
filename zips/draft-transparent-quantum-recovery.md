@@ -44,7 +44,9 @@ Revealed script
 : A byte string $\mathsf{s}$ is revealed if, in some block at a height below
   $\mathsf{RecoverySwitchHeight}$, $\mathsf{s}$ appears as a data push in a
   transparent input's scriptSig (including as a redeem script or as a public
-  key), or as a public key push in a transparent output script.
+  key), or as a public key push in a transparent output script. A public key
+  is revealed in both of its SEC1 encodings (compressed and uncompressed) when
+  either one is, since each gives the other.
 
 Post-quantum destination
 
@@ -318,8 +320,10 @@ registering addresses' funds back to the same addresses or to an
 
 For HD and PREIMAGE the reference is the commitment's position (height 4
 bytes, txIndex 4 bytes, itemIndex 1 byte, leafIndex 2 bytes), followed, for a
-rooted item, by its Merkle path (depth 1 byte, then depth × 32 bytes of
-siblings from the leaf upward). For REGISTERED it is the 32-byte txid of the
+rooted item, by its Merkle path (depth 1 byte, at most 16, then depth × 32
+bytes of siblings from the leaf upward). The path's direction at each level is
+the corresponding bit of leafIndex, and leafIndex MUST be below
+$2^{\mathsf{depth}}$. For REGISTERED it is the 32-byte txid of the
 registration.
 
 Each output entry is an outpoint (32-byte txid, 4-byte index), followed for HD
@@ -367,9 +371,7 @@ $\mathsf{anchorMaterial} = \mathsf{s}$ is one of:
 
 1. a 33-byte compressed or 65-byte uncompressed SEC1 public key encoding, for
    P2PKH outputs;
-2. a 35-byte redeem script `<33-byte push> OP_CHECKSIG` (P2SH-wrapped P2PK);
-3. a 25-byte redeem script `OP_DUP OP_HASH160 <20-byte push> OP_EQUALVERIFY OP_CHECKSIG`
-   (P2SH-wrapped P2PKH).
+2. a 35-byte redeem script `<33-byte push> OP_CHECKSIG` (P2SH-wrapped P2PK).
 
 The validator MUST check that:
 
@@ -381,9 +383,10 @@ The validator MUST check that:
 3. for a P2SH-wrapped P2PK script, the public key it contains is not a revealed
    script.
 
-For a P2SH-wrapped P2PKH script, the public key behind the inner hash is not
-checked. A holder who wants that key's secrecy to count is better served by
-registering.
+A P2SH-wrapped P2PKH redeem script is not a preimage anchor. It is byte for
+byte the output script of a P2PKH address, so anyone who has seen that key
+hash on chain could rebuild it. Holders of such outputs register, or use an
+HD anchor.
 
 Redeem scripts of any other form, including multisig, MUST NOT be used as
 preimage anchors.
@@ -604,7 +607,9 @@ ephemeral scope 2 used by librustzcash.
 
 ## Why preimage anchors exclude revealed scripts and multisig
 
-A key or script that is already public gives no evidence of ownership. Every
+A key or script that is already public gives no evidence of ownership. The
+same holds for anything computable from public data: the other encoding of a
+revealed key, and a wrapped P2PKH script, which equals a P2PKH output script. Every
 cosigner of a multisig knows the full redeem script, so revealing it would let
 one cosigner take the funds. Multisig holders register instead, authenticated
 by the multisig itself while that was still secure.
@@ -693,7 +698,12 @@ The `recovery-private` crate prototypes the private form.
 4. Lockbox and funding stream recipients.
 5. Whether a finite claim period should end recovery, with unclaimed value
    sent to the Network Sustainability Mechanism.
-6. The companion ZIPs this one relies on: canary curve identifiers, suites and
+6. Stamps can be computed in advance, so one fast machine could fill the
+   stamped commitment cap of every block for a while. Binding the stamp to a
+   recent block hash would stop stockpiling; the cap still bounds the damage,
+   and aggregators (who pay fees) remain the main path for holders without
+   funds.
+7. The companion ZIPs this one relies on: canary curve identifiers, suites and
    the bounty pool; the Ironwood anchor (type 0x01); and recovery of shielded
    notes, including settlement against counterfeit value.
 

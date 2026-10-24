@@ -24,4 +24,4 @@ env -u RISC0_DEV_MODE cargo run --release -p recovery-private -- ironwood
 
 A real run refuses to start while `RISC0_DEV_MODE` is set to any value, and stops with an error if a receipt is not a succinct receipt, so a fake receipt can never be reported as a real measurement. `dev` is the only command that accepts fake receipts, and its table is labelled as such. `RECOVERY_SEGMENT_PO2` (16 to 22) lowers the prover's memory use.
 
-Status: builds and runs; all three journals match the open checks with fake receipts. Real receipt measurements are in docs/RESULTS.md once taken.
+Status: builds and runs with real succinct receipts; every journal matches the open check on the same data. Measurements are in docs/RESULTS.md. The guest sources are kept exactly as measured, so their image ids match the recorded runs.

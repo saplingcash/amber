@@ -16,8 +16,10 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
-      - name: Format of the private tier (its own workspace)
-        run: rustfmt --check --edition 2021 $(git ls-files 'crates/recovery-private/*.rs')
+      # The guests stay byte for byte as measured in docs/RESULTS.md: their
+      # image ids depend on the source, line numbers included.
+      - name: Format of the private tier host and types (their own workspace)
+        run: rustfmt --check --edition 2021 $(git ls-files 'crates/recovery-private/host/*.rs' 'crates/recovery-private/types/*.rs' 'crates/recovery-private/methods/src/*.rs' 'crates/recovery-private/methods/build.rs')
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --release
       - name: Vectors are up to date

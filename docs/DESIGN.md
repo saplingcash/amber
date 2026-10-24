@@ -9,7 +9,7 @@ Status: draft for review. Written by igor and the Sapling team, 2026-10-24.
 ZIP 2005 (status Proposed), whose recoverable note format shipped with the Ironwood pool in NU6.3 (activation height 3,428,143, 2026-07-28), makes Ironwood notes recoverable in principle: their note commitments and keys are bound by hashes, so a future Recovery Protocol can let holders reclaim them after the elliptic curve protocols are switched off. Four things are still missing:
 
 1. The Recovery Protocol itself, and the switch that turns the old protocols off.
-2. Any recovery path for transparent funds (11.97M ZEC, 70% of supply at height 3,528,355 on 2026-10-23, from the node's getblockchaininfo value pools).
+2. Any recovery path for transparent funds (11.97M ZEC, 70% of supply at height 3,528,355 on 2026-10-23, from a full node's getblockchaininfo value pools).
 3. Any recovery path for Sapling and pre Ironwood Orchard notes.
 4. A rule for when and how the switch is thrown, and a post quantum place for recovered funds to land.
 
@@ -89,7 +89,7 @@ Resolution rule (section 5.4): a claim backed by a stronger class supersedes a w
 | Ironwood notes, keys from sk (all wallets today) | 4.12M ZEC | spending key sk (ZIP 2005 BindKeys) | S | none |
 | Ironwood notes, FROST or hardware keys (use_qsk) | included above | quantum spending key qsk (ZIP 2005 SoK^qsk) | S | none |
 | Transparent P2PKH from an HD wallet (BIP 44, coin type 133) | part of 11.97M | the hardened node m/44'/133' (private key and chain code) | S | none |
-| Transparent P2PKH or P2SH-P2PKH or P2SH-P2PK, key or script never on chain | part of 11.97M | the public key or redeem script | P | none; registering or moving to Ironwood is safer |
+| Transparent P2PKH or P2SH-P2PK, key or script never on chain | part of 11.97M | the public key or redeem script | P | none; registering or moving to Ironwood is safer |
 | Transparent, key or script already revealed on chain | at least 5.70M (the top 500 transparent addresses by balance on 2026-10-24, from Blockchair: those that have already spent, so their key or script is on chain) | a type T registration | R | register, or move to Ironwood |
 | Transparent P2SH multisig | part of 11.97M | a type T registration (authenticated by the multisig itself) | R | register, or move to FROST in Ironwood |
 | Orchard notes, plaintext lead byte 0x02 (spend only since NU6.3) | 347K ZEC | sk plus a type N opening registration | S, needs R | register, or (better) migrate to Ironwood |
@@ -130,7 +130,7 @@ A claim bundle reveals:
 
 1. the anchor type and anchor material,
 2. the destination and salt,
-3. a reference (height, index) to the commitment,
+3. a reference to the commitment's position (height, transaction index, item index, leaf index), with its Merkle path if it sits under a root,
 4. the list of funds it claims (transparent outpoints, or note openings),
 5. the payment terms committed in C.
 
@@ -148,7 +148,7 @@ A claim's landing outputs mature after a window that depends on the claim's anch
 During the window, a competing valid claim for the same funds supersedes the pending claim if:
 
 1. its anchor class is stronger (S beats R beats P), or
-2. the class is the same and its commitment is earlier (lower height, then lower index).
+2. the class is the same and its commitment is earlier (positions compared by height, then transaction, item and leaf index).
 
 A superseded claim's pending outputs are voided and the new claim's outputs start their own window. After the window, the outputs are final.
 
@@ -162,7 +162,7 @@ Once an anchor's earliest valid commitment is used in a claim, every later claim
 
 ### 5.6 Fees and spam
 
-1. Commitment bundles pay ordinary fees when the poster has spendable funds. Anyone holding post quantum funds may act as an aggregator, posting one Merkle root for many holders' commitments and paying its fee. The holder's commitment then fixes the aggregator's payment in its terms, at a rate agreed off chain, and the claim pays it out of the claimed value. Aggregators are untrusted: they never see an anchor, and a holder can use several. This follows the pattern of committing many hash commitments under one root (Bonneau and Miller, Fawkescoin, 2014). After the switch, a holder whose funds are all frozen may post a fee free commitment bundle of at most 8 commitments, with a proof of work stamp: a nonce such that `BLAKE2b-256("ZcashRecov_Stamp", bundle || nonce)` falls below a target, with the target set so that a stamp costs a few seconds on a laptop (proposed 2^232: 5 to 7.5 seconds on one current laptop core). Each block carries at most 2,000 fee free commitments.
+1. Commitment bundles pay ordinary fees when the poster has spendable funds. Anyone holding post quantum funds may act as an aggregator, posting one Merkle root for many holders' commitments and paying its fee. The holder's commitment then fixes the aggregator's payment in its terms, at a rate agreed off chain, and the claim pays it out of the claimed value. Aggregators are untrusted: they never see an anchor, and a holder can use several. This follows the pattern of committing many hash commitments under one root (Bonneau and Miller, Fawkescoin, 2014). After the switch, a holder whose funds are all frozen may post a fee free commitment bundle of at most 8 commitments, with a proof of work stamp: a nonce such that `BLAKE2b-256("ZcashRecov_Stamp", bundle || nonce)` falls below a target, with the target set so that a stamp costs a few seconds on a laptop (proposed 2^232: 5 to 7.5 seconds on one current laptop core). Each block carries at most 2,000 items in fee free bundles. Stamps can be computed in advance, so one fast machine could fill that cap for a while; binding the stamp to a recent block hash would stop stockpiling, and aggregators, who pay fees, stay the main path for holders without funds.
 2. Claims pay a fee fixed by consensus, per coin and per byte (proposed: 5,000 zatoshis per coin, the marginal fee of ZIP 317, plus 1 zatoshi per byte), out of the claimed value. If a claim is superseded, the fee it paid has already gone to its miner and cannot be voided, so later claims on the same coin receive the coin's value minus fees already paid on it. A weak claim therefore costs the coin one claim fee. That is the whole of what griefing with valid weak claims can cost a holder.
 3. Per block caps on claim bundles bound validation work, like ZIP 218's action limits (section 11).
 
@@ -240,9 +240,9 @@ Why m/44'/133': it is hardened, so knowing any public key or extended public key
 
 ### 6.4 Transparent keys never seen on chain (class P)
 
-Revealed: the public key (for P2PKH, or P2SH-P2PKH and P2SH-P2PK with the redeem script).
+Revealed: the public key (for P2PKH), or the redeem script (for P2SH-P2PK).
 
-Checks: Hash160 of the revealed key (or script) equals the output's hash. The key, or the redeem script, must not have appeared in any input script or output script on chain before the switch height, and validators keep an index of revealed keys and scripts to check this. P2SH multisig scripts are excluded from class P: any single cosigner knows the whole script, so revealing it would let one cosigner take the funds alone.
+Checks: Hash160 of the revealed key (or script) equals the output's hash. The key, or the redeem script and the key inside it, must not have appeared in any input script or output script on chain before the switch height, in either SEC1 encoding (each gives the other), and validators keep an index of revealed keys and scripts to check this. P2SH-wrapped P2PKH scripts are excluded from class P because they are the same bytes as a P2PKH output script, which anyone who has seen the key hash can rebuild. P2SH multisig scripts are excluded too: any single cosigner knows the whole script, so revealing it would let one cosigner take the funds alone.
 
 This is the open analogue of the zero knowledge proof of knowledge in zips#1302. Its weak point is the same: anyone who learned the public key off chain, from a watch only export, an extended public key or a PSBT, can make the same claim. The dispute window lets an HD holder override such a claim with a class S anchor, and a type T registration overrides it as class R.
 
@@ -268,7 +268,7 @@ The lab demonstrates the type N path for 0x02 Orchard notes. A registration made
 
 ### 6.7 Sprout (under review)
 
-Every Sprout primitive that binds value and ownership is built on SHA-256: a_pk = PRF^addr_{a_sk}(0), the note commitment, the nullifier PRF^nf_{a_sk}(rho), and the SHA-256 Merkle tree. Open recovery could therefore check a Sprout note with a_sk revealed, much as in 6.1, with no registration. ZIP 2003 disables Sprout spends at NU7 but explicitly leaves room for "another facility to retrieve these funds". The Sprout pool holds 22,263 ZEC. Its turnstile bounds any effect of the BCTV14 counterfeiting bug that ZIP 224 describes (CVE-2019-7167, fixed in Sapling). Jack Grigg proposed freezing Sprout and redeeming it through a redemption circuit or a time limited redemption window, with the remainder going to the Network Sustainability Mechanism, as a model for future pool deprecation (forum topic 49554, post 118, 2025-07-26). Open recovery would give that model a redemption path that needs no circuit. It needs review by the authors of ZIP 2003 and ZIP 2005 before it is proposed.
+Every Sprout primitive that binds value and ownership is built on SHA-256: a_pk = PRF^addr_{a_sk}(0), the note commitment, the nullifier PRF^nf_{a_sk}(rho), and the SHA-256 Merkle tree. Open recovery could therefore check a Sprout note with a_sk revealed, much as in 6.1, with no registration. ZIP 2003 disables Sprout spends at NU7 but explicitly leaves room for "another facility to retrieve these funds". The Sprout pool holds 22,263 ZEC. Its turnstile bounds any effect of the BCTV14 counterfeiting bug that ZIP 224 describes (CVE-2019-7167, fixed in Sapling). Jack Grigg proposed freezing Sprout and redeeming it through a redemption circuit, or by conversion to a ZSA with a time limited redemption window, with the remainder going to the Network Sustainability Mechanism, as a model for future pool deprecation (forum topic 49554, post 118, 2025-07-26). Open recovery would give that model a redemption path that needs no circuit. It needs review by the authors of ZIP 2003 and ZIP 2005 before it is proposed.
 
 ### 6.8 The pre switch registry
 
@@ -292,6 +292,12 @@ The private tier proves the same statements in zero knowledge with a post quantu
 Every private claim publishes the same key tag as its open counterpart, `BLAKE2b-256("ZcashRecov_KeyTg", anchor)`, computed inside the proof. That keeps section 5.5 working across tiers. Once an anchor has been revealed in the open, anyone could prove knowledge of it, so a private claim under a revealed anchor must use the open claim's destination.
 
 Private claims hide the witness, so nobody can front run them. They need no commitment and no delay. They are still subject to the dispute window against stronger classes. The proof system should be chosen together with the teams working on post quantum Zcash, and the statements above are written so that any knowledge sound hash based system can carry them. ZIP 2005 prices the Ironwood statement at 7 BLAKE2b compressions, two Sinsemilla commitments, two Pallas scalar multiplications and a Merkle path.
+
+The prototype in crates/recovery-private carries all three statements on RISC Zero 3.0.6 succinct receipts, and docs/RESULTS.md has the measurements. Three findings shape the design:
+
+1. **Size.** A succinct receipt is about 224 KB whatever the statement, and verifies in about 10 ms. At that size only two private claims would fit under the 500 KB per block cap on claim data. Private claims therefore need their own byte budget, or aggregation: one receipt that proves many claims at once, which RISC Zero supports by composing receipts. With aggregation the cost per claim falls toward the size of its journal (about 100 to 150 bytes).
+2. **Proving cost.** The transparent statements take about 3.7M and 11.5M cycles. The Ironwood statement takes about 118M cycles, IRONWOOD_COST. Almost all of it is Pallas arithmetic (the scalar multiplications and Sinsemilla) done in software, because the zkVM has no Pallas accelerator. A holder proves once per claim, so the cost is borne off chain.
+3. **Statement fit.** Each journal matched the open check on the same data, so the private tier enforces the same rules as the open tier, plus one public bit (senior or not) for settlement.
 
 ## 8. Landing: pay to post quantum key hash
 
@@ -318,7 +324,7 @@ The rules ship dormant in a regular network upgrade (stage 2 in section 13), wit
 
 ### 9.2 Triggers
 
-1. **Governance.** A network upgrade, which can be very small, sets the switch height. ZIP 2005 stresses that the old protocols must be switched off before attacks become feasible, and public discussion has the same position: freeze all pools that are not quantum sound before cryptographically relevant quantum computers arrive (forum topic 55223, 2026-04-03). This is the expected path: a planned switch well ahead of any credible quantum computer.
+1. **Governance.** A network upgrade, which can be very small, sets the switch height. ZIP 2005 stresses that the old protocols must be switched off before attacks become feasible, and Dev Ojha's forum position is the same: freeze all pools that are not quantum sound before cryptographically relevant quantum computers arrive (forum topic 55223, post 1, 2026-04-03). This is the expected path: a planned switch well ahead of any credible quantum computer.
 2. **Canary.** A canary bundle contains a curve identifier and a scalar x such that `[x] G = P_canary` for that curve, where P_canary is a nothing up my sleeve point. P_canary is derived by hashing to the curve from the string "Zcash quantum canary v1" (secp256k1, Jubjub, BLS12-381 G1, Pallas, Vesta). Verifying it costs one scalar multiplication. A valid canary bundle sets the switch height to the next block. Nobody knows x for a hash to curve point, so a canary can only appear if discrete logarithms on that curve have been broken, by any means. One discrete logarithm per curve is enough to break Balance in that curve's pools, so this is the right threshold.
 3. **Canary bounty.** Anyone may donate to a consensus held canary bounty pool, paid out to the canary bundle's P2PQ destination. The bounty gives someone who finds a discrete logarithm a reason to reveal it rather than use it. A bounty paid through an ordinary P2PK output would not work, because the switch disables exactly that kind of spend.
 
@@ -355,12 +361,12 @@ Sizes from the code, and timings measured in the lab on an Apple M3 Pro (docs/RE
 | Commitment | 32 bytes (or one 32 byte root for up to 2^16) | one BLAKE2b at claim time, plus a Merkle path under a root |
 | Ironwood claim, per note | 84 byte opening, plus 32 bytes of sk per claim | 1.99 to 4.01 ms: key derivation, note commitment and nullifier |
 | Transparent HD claim | 64 byte node, plus 48 bytes per output (outpoint and path) | 0.10 to 0.11 ms per output |
-| Transparent never seen claim | 33 or 65 byte key, plus a 36 byte outpoint per output | one Hash160 and a lookup in the revealed set |
+| Transparent never seen claim | 33 or 65 byte key, or a 35 byte redeem script, plus a 36 byte outpoint per output | one Hash160 and a lookup in the revealed set |
 | P2PQ spend | 32 byte key and 7,856 byte SLH-DSA-SHA2-128s signature | 0.61 to 0.78 ms |
 | Canary | a curve id, a 32 byte scalar and a 32 byte bounty destination | one scalar multiplication |
 | Stamp | 32 bytes | one BLAKE2b; finding one takes 2^24 hashes on average, 5 to 7.5 s on one laptop core |
 
-Per block caps, from these measurements: at most 200 claimed shielded notes per block (about 0.40 s of single core work on a quiet machine, in line with the 432 ms worst case block verification that ZIP 218, status Proposed, gives for a block of 330 Orchard actions), at most 2,000 claimed transparent outputs per block (about 0.22 s), at most 500 KB of claim data per block, and at most 2,000 commitments in stamped bundles per block. The lab enforces all four. Open checks parallelize per note.
+Per block caps, from these measurements: at most 200 claimed shielded notes per block (about 0.40 s of single core work on a quiet machine; ZIP 218, status Proposed, gives 432 ms of wall clock time on four threads for its worst case block of 330 Orchard actions), at most 2,000 claimed transparent outputs per block (about 0.22 s), at most 500 KB of claim data per block, and at most 2,000 commitments in stamped bundles per block. The lab enforces all four. Open checks parallelize per note.
 
 ## 12. Interaction with other work
 
@@ -403,11 +409,12 @@ For review by protocol cryptographers:
 5. The private tier statements (section 7), and whether open recovery should be allowed for Ironwood or kept as a fallback.
 6. The shape of the settlement rule (section 5.7), and whether any observable could separate counterfeit from honest notes.
 7. Canary suites for Jubjub and BLS12-381.
+8. Aggregation of private claims (section 7): a receipt is about 224 KB, so private claims should be aggregated, many per receipt, or given their own byte budget per block.
 
 For the community:
 
 1. Settlement parameters: the first claim window (proposed 180 days) and `senior_age` (proposed one year). A holder who claims only after the first window shares only what it left, so the window should be long, and wallets should claim automatically when the switch is thrown.
-2. A finite claim period. The original quantum recoverability draft (HackMD, owners Hopwood and Grigg, section "Decisions from R&D Meeting 2025-04-02", https://hackmd.io/fF6D7THmRDamvyAAsJN5yw, read 2026-10-24; not part of ZIP 2005 as published) planned a single dark consensus flag for the switch, a three year recovery window for Orchard after it, and the remaining value sent to the Network Sustainability Mechanism. A claim period of that kind would bound how long validators keep recovery state, and would return lost coins to issuance. Unclaimed value should go only to the Network Sustainability Mechanism. Nobody should be able to read the design as the network, or any party, benefiting from coins that holders failed to claim.
+2. A finite claim period. The original quantum recoverability draft (HackMD, by Hopwood and Grigg, section "Decisions from R&D Meeting 2025-04-02", https://hackmd.io/fF6D7THmRDamvyAAsJN5yw, read 2026-10-24; not part of ZIP 2005 as published) planned a single dormant consensus flag for the switch, a three year recovery window for Orchard after it, and the remaining value sent to the Network Sustainability Mechanism. A claim period of that kind would bound how long validators keep recovery state, and would return lost coins to issuance. Unclaimed value should go only to the Network Sustainability Mechanism. Nobody should be able to read the design as the network, or any party, benefiting from coins that holders failed to claim.
 3. Lockbox and funding stream keys.
 4. Funding of the canary bounty.
 5. Whether P2PQ outputs should be enabled before the switch as optional cold storage.

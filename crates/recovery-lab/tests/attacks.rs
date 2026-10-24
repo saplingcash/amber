@@ -12,7 +12,7 @@ use zcash_recovery::canary::CanaryCurve;
 use zcash_recovery::hash::{find_stamp, hash160, merkle_path, merkle_root, stamp_valid};
 use zcash_recovery::ironwood::IronwoodOpening;
 use zcash_recovery::registry::{transparent_payload, Registration};
-use zcash_recovery::transparent::{ExtendedPrivateKey, Script, HARDENED};
+use zcash_recovery::transparent::{uncompressed_public_key, ExtendedPrivateKey, Script, HARDENED};
 use zcash_recovery::{Anchor, Params, Terms};
 
 fn commit_and_wait(w: &mut World, anchor: &Anchor, dest: [u8; 32]) -> ([u8; 32], Position) {
@@ -1013,6 +1013,13 @@ fn an_aggregators_rooted_bundle_opens_with_a_merkle_path() {
             .mine_with(vec![], vec![with_path(merkle_path(&leaves, 1))]),
         "commitment not found under a root",
     );
+    // An index with bits above the path's depth would name another position.
+    let mut wide = merkle_path(&leaves, 0).unwrap();
+    wide.index |= 1 << wide.siblings.len();
+    rejected_with(
+        w.lab.mine_with(vec![], vec![with_path(Some(wide))]),
+        "leaf index must fit the path",
+    );
     let r = w
         .lab
         .mine_with(vec![], vec![with_path(merkle_path(&leaves, 0))]);
@@ -1063,12 +1070,14 @@ fn fee_free_bundles_need_a_stamp_that_meets_the_target() {
 }
 
 #[test]
-fn a_p2sh_wrapped_key_that_was_revealed_is_not_an_anchor() {
+fn a_revealed_key_is_not_an_anchor_in_any_encoding_or_wrapping() {
     let mut w = World::before_switch(LAB_PARAMS);
-    // Erin's key was revealed by a P2PKH spend. Coins also sit under a
-    // P2SH-wrapped P2PK of her key, a P2SH-wrapped P2PKH of it, and a
-    // P2SH-wrapped P2PK of a key that never appeared.
+    // Erin's compressed key was revealed by a P2PKH spend. Coins also sit
+    // under her uncompressed key's P2PKH, a P2SH-wrapped P2PK of her key, a
+    // P2SH-wrapped P2PKH of it, and a P2SH-wrapped P2PK of a key that never
+    // appeared.
     let erin_pk = w.erin.0.public.to_vec();
+    let erin_full = uncompressed_public_key(&w.erin.0.secret).unwrap().to_vec();
     let fresh = TransparentKey::random(&mut w.rng);
     let p2pk = |pk: &[u8]| {
         let mut s = vec![0x21];
@@ -1079,21 +1088,39 @@ fn a_p2sh_wrapped_key_that_was_revealed_is_not_an_anchor() {
     let mut p2pkh = vec![0x76, 0xa9, 0x14];
     p2pkh.extend_from_slice(&hash160(&erin_pk));
     p2pkh.extend_from_slice(&[0x88, 0xac]);
-    let scripts = [p2pk(&erin_pk), p2pkh, p2pk(&fresh.public)];
+    // (anchor material, the output it would claim, the expected rejection)
+    let cases: Vec<(Vec<u8>, Script, Option<&str>)> = vec![
+        (
+            erin_full.clone(),
+            Script::P2pkh(hash160(&erin_full)),
+            Some("revealed on chain"),
+        ),
+        (
+            p2pk(&erin_pk),
+            Script::P2sh(hash160(&p2pk(&erin_pk))),
+            Some("the key inside the redeem script was revealed"),
+        ),
+        (p2pkh.clone(), Script::P2sh(hash160(&p2pkh)), Some("anchor")),
+        (
+            p2pk(&fresh.public),
+            Script::P2sh(hash160(&p2pk(&fresh.public))),
+            None,
+        ),
+    ];
     let fund = w.lab.mine_funding(
-        scripts
+        cases
             .iter()
-            .map(|s| TxOut::Transparent {
+            .map(|(_, script, _)| TxOut::Transparent {
                 value: ZEC,
-                script: Script::P2sh(hash160(s)),
+                script: script.clone(),
             })
             .collect(),
         vec![],
     );
     w.throw_canary();
     let dest = Landing::new(&mut w.rng).dest;
-    for (index, script) in scripts.iter().enumerate() {
-        let anchor = Anchor::TransparentPreimage(script.clone());
+    for (index, (material, _, expected)) in cases.into_iter().enumerate() {
+        let anchor = Anchor::TransparentPreimage(material);
         let (salt, pos) = commit_and_wait(&mut w, &anchor, dest);
         let tx = claim(
             anchor,
@@ -1108,11 +1135,9 @@ fn a_p2sh_wrapped_key_that_was_revealed_is_not_an_anchor() {
             }],
         );
         let r = w.lab.mine_with(vec![], vec![tx]);
-        if index == 0 {
-            rejected_with(r, "the key inside the redeem script was revealed");
-        } else {
-            // The ZIP does not check the key behind a wrapped P2PKH's hash.
-            assert!(r.is_empty(), "{r:?}");
+        match expected {
+            Some(text) => rejected_with(r, text),
+            None => assert!(r.is_empty(), "{r:?}"),
         }
     }
 }
@@ -1417,6 +1442,8 @@ fn orchard_0x02_notes_recover_through_a_type_n_registration_that_their_sender_ca
     assert!(w.lab.mine_with(vec![], vec![tx]).is_empty());
     settle(&mut w);
     assert_eq!(landed(&w, dest), 8 * ZEC - fee);
+    // Orchard payouts are tallied against the Orchard pool, not Ironwood.
+    assert_eq!(w.lab.state().claimed_orchard, 8 * ZEC);
     // The sender cannot use his registration: it needs a key whose
     // derivations produce Alice's address.
     let (bsalt, bpos) = commit_and_wait(&mut w, &bob_anchor, bob);
