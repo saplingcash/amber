@@ -283,28 +283,28 @@ fn main() {
         t.elapsed().as_secs_f64() * 1000.0 / iters as f64
     );
     // Proof of work stamps for fee free commitment bundles: measure the
-    // BLAKE2b rate and derive the target for an expected 5 s of work.
+    // BLAKE2b rate and the expected time of a stamp at the proposed target.
     let bundle = [0x5au8; 1 + 1 + 8 * 32];
     let n = 2_000_000u64;
     let t = Instant::now();
     let mut best = [0xffu8; 32];
+    let mut stamp = [0u8; 32];
     for nonce in 0..n {
-        let h = zcash_recovery::hash::blake2b_256(
-            zcash_recovery::hash::PERS_STAMP,
-            &[&bundle, &nonce.to_le_bytes()],
-        );
+        stamp[..8].copy_from_slice(&nonce.to_le_bytes());
+        let h = zcash_recovery::hash::stamp_hash(&bundle, &stamp);
         if h < best {
             best = h;
         }
     }
     let rate = n as f64 / t.elapsed().as_secs_f64();
-    let expected_hashes = rate * 5.0;
-    let bits = expected_hashes.log2();
+    let target = zcash_recovery::hash::STAMP_TARGET_LOG2;
+    let expected_hashes = 2f64.powi(256 - target as i32);
     println!(
-        "    Stamp hashing: {:.2} M BLAKE2b per second; a 5 s stamp needs about 2^{:.1} hashes, so StampTarget is about 2^{:.1}",
+        "    Stamp hashing: {:.2} M BLAKE2b per second; at StampTarget 2^{} a stamp takes 2^{} hashes, about {:.1} s on this core",
         rate / 1e6,
-        bits,
-        256.0 - bits
+        target,
+        256 - target,
+        expected_hashes / rate
     );
     println!("    Sizes: commitment 32 B; Ironwood opening {} B; SLH-DSA public key {} B; signature {} B; registration OP_RETURN 39 B", zcash_recovery::ironwood::OPENING_SIZE, p2pq::PUBLIC_KEY_SIZE, p2pq::SIGNATURE_SIZE);
     println!("\nAll steps behaved as designed. The attack catalogue runs with `cargo test -p recovery-lab`.");

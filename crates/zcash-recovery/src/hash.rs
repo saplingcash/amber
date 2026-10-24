@@ -31,6 +31,43 @@ pub fn ironwood_leaf(rho: &[u8; 32], cmx: &[u8; 32]) -> [u8; 32] {
     blake2b_256(PERS_IRONWOOD_LEAF, &[rho, cmx])
 }
 
+/// The proposed stamp target as a power of two: a stamp hash, read as a
+/// little-endian integer, must be below `2^STAMP_TARGET_LOG2`.
+pub const STAMP_TARGET_LOG2: u32 = 232;
+
+/// The stamp hash of a fee free commitment bundle, where `body` is
+/// flags || nItems || items.
+pub fn stamp_hash(body: &[u8], stamp: &[u8; 32]) -> [u8; 32] {
+    blake2b_256(PERS_STAMP, &[body, stamp])
+}
+
+/// Whether a hash, read as a little-endian integer, is below `2^target_log2`.
+pub fn below_power_of_two(hash: &[u8; 32], target_log2: u32) -> bool {
+    if target_log2 >= 256 {
+        return true;
+    }
+    let byte = (target_log2 / 8) as usize;
+    let bits = target_log2 % 8;
+    hash[byte + 1..].iter().all(|&b| b == 0) && hash[byte] < (1u8 << bits)
+}
+
+/// Whether `stamp` is a valid proof of work stamp for `body`.
+pub fn stamp_valid(body: &[u8], stamp: &[u8; 32], target_log2: u32) -> bool {
+    below_power_of_two(&stamp_hash(body, stamp), target_log2)
+}
+
+/// Finds a stamp by counting in its first eight bytes.
+pub fn find_stamp(body: &[u8], target_log2: u32) -> [u8; 32] {
+    let mut stamp = [0u8; 32];
+    for nonce in 0u64.. {
+        stamp[..8].copy_from_slice(&nonce.to_le_bytes());
+        if stamp_valid(body, &stamp, target_log2) {
+            return stamp;
+        }
+    }
+    unreachable!()
+}
+
 /// BLAKE2b-256 with a 16-byte personalization over the concatenation of `parts`.
 pub fn blake2b_256(personalization: &[u8; 16], parts: &[&[u8]]) -> [u8; 32] {
     let mut state = Params::new()
@@ -161,6 +198,26 @@ mod tests {
             hex::encode(hash160(&g)),
             "751e76e8199196d454941c45d1b3a323f1433bd6"
         );
+    }
+
+    #[test]
+    fn stamps_meet_their_target() {
+        let mut h = [0u8; 32];
+        assert!(below_power_of_two(&h, 232));
+        h[28] = 0xff;
+        assert!(below_power_of_two(&h, 232));
+        h[29] = 1;
+        assert!(!below_power_of_two(&h, 232));
+        let mut h = [0u8; 32];
+        h[29] = 0x0f;
+        assert!(below_power_of_two(&h, 236));
+        h[29] = 0x10;
+        assert!(!below_power_of_two(&h, 236));
+
+        let body = [0x01u8, 0x01, 0x5a, 0x5a];
+        let stamp = find_stamp(&body, 244);
+        assert!(stamp_valid(&body, &stamp, 244));
+        assert!(below_power_of_two(&stamp_hash(&body, &stamp), 244));
     }
 
     #[test]

@@ -151,6 +151,20 @@ pub fn all() -> Value {
         "vesta_point": hex::encode(canary_point(CanaryCurve::Vesta)),
     });
 
+    // A one-item stamped bundle (flags: stamped) at an easy target, so the
+    // vector is quick to recompute.
+    let mut stamp_body = vec![0x02u8, 0x01];
+    stamp_body.extend_from_slice(&rng.bytes32());
+    let stamp_log2 = 244;
+    let stamp = zcash_recovery::hash::find_stamp(&stamp_body, stamp_log2);
+    let stamp = json!({
+        "body": hex::encode(&stamp_body),
+        "target_log2": stamp_log2,
+        "stamp": hex::encode(stamp),
+        "stamp_hash": hex::encode(zcash_recovery::hash::stamp_hash(&stamp_body, &stamp)),
+        "proposed_target_log2": zcash_recovery::hash::STAMP_TARGET_LOG2,
+    });
+
     json!({
         "description": "Test vectors for the recovery rules in docs/DESIGN.md and zips/draft-transparent-quantum-recovery.md. Hashes are BLAKE2b-256 with the personalizations in crates/zcash-recovery/src/hash.rs.",
         "commitments": commitments,
@@ -161,5 +175,6 @@ pub fn all() -> Value {
         "canary": canary,
         "type_n_leaf": type_n,
         "rehashed_ironwood_leaf": ironwood_leaf,
+        "stamp": stamp,
     })
 }

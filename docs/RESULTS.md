@@ -14,9 +14,9 @@ Runs of 2026-10-24 on an Apple M3 Pro, release build for the measurements. Every
 3. A canary throws the switch. Elliptic curve spends are rejected from the next block, even with valid signatures.
 4. Every recoverable balance lands in an SLH-DSA-SHA2-128s output and can be spent. Transparent claims land at once. Shielded claims settle together at the end of the first claim window. Erin's coins stay frozen, and nobody can take them.
 
-## Tests (32, all passing)
+## Tests (33, all passing)
 
-Core crate (12):
+Core crate (13):
 1. personalizations are distinct;
 2. Hash160 known vector;
 3. Merkle paths;
@@ -28,7 +28,8 @@ Core crate (12):
 9. registry round trip within the 83 byte relay limit;
 10. SLH-DSA sign and verify;
 11. canary points are stable on secp256k1, Pallas and Vesta;
-12. known logarithms pass.
+12. known logarithms pass;
+13. proof of work stamps meet their target, including the byte boundaries of the target.
 
 Lab (19), each against an adversary that can compute every discrete logarithm:
 
@@ -54,7 +55,7 @@ Lab (19), each against an adversary that can compute every discrete logarithm:
 | proposed_parameters_work_end_to_end | The proposed 1,440 block commitment depth works end to end |
 | hd_anchor_node_is_m_44h_133h | The HD anchor is the m/44'/133' node of the seed |
 
-Vectors (1): the committed `vectors/recovery-vectors.json` matches what the code computes. It covers commitments with and without payment terms, key tags, the registry script, HD derivations, Ironwood open checks, type N leaves, rehashed Ironwood leaves, SLH-DSA, and canary points on secp256k1, Pallas and Vesta.
+Vectors (1): the committed `vectors/recovery-vectors.json` matches what the code computes. It covers commitments with and without payment terms, key tags, the registry script, HD derivations, Ironwood open checks, type N leaves, rehashed Ironwood leaves, SLH-DSA, canary points on secp256k1, Pallas and Vesta, and a proof of work stamp.
 
 ## Measurements
 
@@ -62,18 +63,18 @@ Timings vary by run with the machine's load. The ranges are over the runs of 202
 
 | Item | Value |
 |---|---|
-| Ironwood open check (key derivation, note commitment, nullifier) | 2.05 to 4.01 ms per note |
+| Ironwood open check (key derivation, note commitment, nullifier) | 1.99 to 4.01 ms per note |
 | HD transparent check (three BIP 32 steps, Hash160) | 0.10 to 0.11 ms per output |
 | SLH-DSA-SHA2-128s verify | 0.61 to 0.78 ms |
-| SLH-DSA-SHA2-128s sign | 0.64 to 1.07 s |
-| BLAKE2b stamp hashing | 2.24 M per second on one core: a 5 second stamp is about 2^23.4 hashes, so StampTarget is about 2^232.6 |
+| SLH-DSA-SHA2-128s sign | 0.63 to 1.07 s |
+| BLAKE2b stamp hashing | 2.24 to 3.23 M per second on one core, so a stamp at the proposed StampTarget of 2^232 (2^24 hashes on average) takes about 5.2 to 7.5 s |
 | Alice's claim (spending key, two openings, terms) | 318 bytes of claim data; consensus fee 10,318 zatoshis (5,000 per coin plus 1 per byte) |
 | Commitment | 32 bytes |
 | Ironwood opening | 84 bytes |
 | SLH-DSA public key, signature | 32 bytes, 7,856 bytes |
 | Registration OP_RETURN | 39 bytes |
 
-At the cap of 200 Ironwood claims per block, open checks take about 0.41 s of single core time on a quiet machine, in line with ZIP 218's 432 ms worst case block verification, and up to 0.80 s under load. They parallelize per note, so a node with two or more cores stays within that bound. If slower validator hardware is the baseline, the cap should drop to 100. The transparent cap of 2,000 outputs takes about 0.22 s.
+At the cap of 200 Ironwood claims per block, open checks take about 0.40 s of single core time on a quiet machine, in line with ZIP 218's 432 ms worst case block verification, and up to 0.80 s under load. They parallelize per note, so a node with two or more cores stays within that bound. If slower validator hardware is the baseline, the cap should drop to 100. The transparent cap of 2,000 outputs takes about 0.22 s.
 
 ## Chain measurements used by the design
 

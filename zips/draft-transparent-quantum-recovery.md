@@ -171,14 +171,16 @@ explicit so holders can close it themselves before the switch.
 | $\mathsf{MaxStampedCommitmentsPerBlock}$ | 2000 | commitments in fee-free bundles per block |
 | $\mathsf{ClaimFeePerOutput}$ | 5000 zatoshis | consensus claim fee per claimed output |
 | $\mathsf{ClaimFeePerByte}$ | 1 zatoshi | consensus claim fee per byte of claim bundle |
-| $\mathsf{StampTarget}$ | to be set | proof of work target for fee-free commitment bundles |
+| $\mathsf{StampTarget}$ | $2^{232}$ | proof of work target for fee-free commitment bundles |
 
 The values assume the 25-second block target spacing of ZIP 218.
 [^zip-0218] $\mathsf{RecoveryCommitDepth}$ exceeds the 600-block rollback
 depth that ZIP 218 asks nodes to support. The per block limits are set so that
 claim validation stays well below ZIP 218's worst case block verification
 time. A reference implementation checks an HD claim in about 0.11 ms per
-output on a current laptop core.
+output on a current laptop core. The same core computes 2.2 to 3.2 million
+stamp hashes per second, so a stamp at $\mathsf{StampTarget} = 2^{232}$ takes
+$2^{24}$ hashes, or 5 to 7.5 seconds, on average.
 
 ## Notation
 
@@ -647,7 +649,10 @@ keep one anchor, one destination working across both forms, the proof's public
 output includes the anchor's key tag. Once an anchor has been revealed in the
 open, anyone can prove knowledge of it, so a private claim under a revealed
 anchor must use that anchor's destination. The private form needs a
-post-quantum knowledge-sound proof system and is left to a later ZIP.
+post-quantum knowledge-sound proof system and is left to a later ZIP. The
+`recovery-private` crate in this repository prototypes both statements as
+hash based succinct STARK receipts, with the destination and key tag in the
+public output; its measurements are in `docs/RESULTS.md`.
 
 ## Grover
 
@@ -673,13 +678,14 @@ Transparent addresses already rely on that, and this ZIP does not lower it.
 The `zcash-recovery` and `recovery-lab` crates in this repository implement
 these rules on a local test chain, with an adversary that is given every
 discrete logarithm, and publish test vectors in `vectors/recovery-vectors.json`.
+The `recovery-private` crate prototypes the private form.
 
 
 # Open issues
 
-1. Final values of the constants, including $\mathsf{StampTarget}$ (a
-   reference measurement: about 2^23.4 BLAKE2b evaluations for a 5 second stamp
-   on a current laptop core) and the claim fee.
+1. Final values of the constants. $\mathsf{StampTarget}$ and the claim fee
+   are proposed from reference measurements on one laptop core and should be
+   set against the slowest hardware wallets are expected to support.
 2. Whether PREIMAGE anchors should be enabled, given the risk of public keys
    leaking off chain.
 3. The ZIP 248 bundle registrations, value balance entries and signature

@@ -21,11 +21,11 @@ Parameters: commitment depth 6 blocks, dispute window 30 blocks, first claim win
 11. After the dispute window every landing is final. Claimed 1016.00000000 ZEC of 1018.00000000 ZEC transparent and 15.00000000 ZEC of 24.00000000 ZEC Ironwood.
 
 Measurements (this machine, release build):
-    Ironwood open check (key derivation, note commitment, nullifier): 4.01 ms per note
+    Ironwood open check (key derivation, note commitment, nullifier): 1.99 ms per note
     HD transparent check (three BIP 32 steps, Hash160): 0.10 ms per output
-    SLH-DSA-SHA2-128s sign: 1066.3 ms
-    SLH-DSA-SHA2-128s verify: 0.78 ms
-    Stamp hashing: 2.24 M BLAKE2b per second; a 5 s stamp needs about 2^23.4 hashes, so StampTarget is about 2^232.6
+    SLH-DSA-SHA2-128s sign: 632.9 ms
+    SLH-DSA-SHA2-128s verify: 0.61 ms
+    Stamp hashing: 3.23 M BLAKE2b per second; at StampTarget 2^232 a stamp takes 2^24 hashes, about 5.2 s on this core
     Sizes: commitment 32 B; Ironwood opening 84 B; SLH-DSA public key 32 B; signature 7856 B; registration OP_RETURN 39 B
 
 All steps behaved as designed. The attack catalogue runs with `cargo test -p recovery-lab`.
