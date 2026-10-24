@@ -346,6 +346,14 @@ fn main() {
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(0);
+    for (name, id) in [
+        ("transparent_key", TRANSPARENT_KEY_ID),
+        ("seed", SEED_ID),
+        ("ironwood", IRONWOOD_ID),
+        ("aggregate", AGGREGATE_ID),
+    ] {
+        println!("image id {name}: {}", risc0_zkvm::sha::Digest::from(id));
+    }
     if which == "inner" || which == "aggregate" {
         let n = match count {
             Some(n) if n >= 1 => n,
