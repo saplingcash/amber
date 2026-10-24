@@ -1,0 +1,42 @@
+# Local files that are not part of the project
+.private/
+
+# Secrets and key material
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.wallet
+wallet.dat
+*.seed
+*.mnemonic
+secrets/
+keys/
+
+# Build output
+target/
+build/
+dist/
+out/
+*.o
+*.a
+*.so
+*.dylib
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+
+# Local chain data and logs
+*.log
+regtest-data/
+.zebra-state/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
