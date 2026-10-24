@@ -1,0 +1,23 @@
+[package]
+name = "zcash-recovery"
+description = "Recovery rules for every kind of ZEC after a discrete logarithm break"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+orchard.workspace = true
+pasta_curves.workspace = true
+group.workspace = true
+ff.workspace = true
+k256.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+ripemd.workspace = true
+blake2b_simd.workspace = true
+fips205.workspace = true
+hex.workspace = true
+serde.workspace = true
+thiserror.workspace = true

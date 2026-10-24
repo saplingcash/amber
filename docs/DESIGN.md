@@ -105,11 +105,11 @@ Why the Orchard 0x02 and Sapling rows need a registration: their note commitment
 
 A recovery commitment is 32 bytes:
 
-    C = BLAKE2b-256(personalization = "ZcashRecov_Commt", anchor_material || dest || salt)
+    C = BLAKE2b-256(personalization = "ZcashRecov_Commt", anchor_type || len(anchor_material) || anchor_material || dest || salt)
 
 where:
 
-1. `anchor_material` is the anchor's encoding (section 6), for example the 32 byte sk.
+1. `anchor_type` is one byte (0x01 Ironwood sk, 0x02 transparent HD node, 0x03 transparent preimage), `len` is the length of the material as a 4 byte little endian integer, and `anchor_material` is the anchor's encoding (section 6), for example the 32 byte sk. The length keeps preimages of different lengths from colliding.
 2. `dest` is the 32 byte destination: the hash of an SLH-DSA public key for a pay to post quantum output (section 8).
 3. `salt` is 32 random bytes.
 
@@ -314,7 +314,7 @@ Estimates to be replaced by measurements from the prototype:
 | P2PQ spend | 7,856 byte SLH-DSA-128s signature | one SLH-DSA verification (milliseconds) |
 | Canary | about 40 bytes | one scalar multiplication |
 
-Per block caps (proposed, to be set from measurements): at most 2,000 claimed notes or outputs and at most 500 KB of claim data per block.
+Per block caps, set from the first lab measurements (docs/RESULTS.md): an Ironwood open check costs about 2.05 ms per note and an HD transparent check about 0.11 ms per output on an Apple M3 Pro. Proposed: at most 200 claimed Ironwood notes per block (about 0.41 s of single core work, in line with ZIP 218's 432 ms worst case block verification), at most 2,000 claimed transparent outputs per block (about 0.22 s), and at most 500 KB of claim data per block.
 
 ## 12. Interaction with other work
 

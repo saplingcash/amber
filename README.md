@@ -12,8 +12,21 @@ Status: research draft. Nothing here is deployed or endorsed by any Zcash organi
 |---|---|
 | [docs/DESIGN.md](docs/DESIGN.md) | The full design: threat model, anchors, claims, registry, triggers, landing, security and costs |
 | [zips/draft-transparent-quantum-recovery.md](zips/draft-transparent-quantum-recovery.md) | A draft ZIP for transparent recovery, proposed as text for the reserved ZIP 2007 |
+| [crates/zcash-recovery](crates/zcash-recovery) | The stateless checks: commitments and key tags, Ironwood and transparent anchor checks, the registry format, SLH-DSA landing outputs, the canary |
+| [crates/recovery-lab](crates/recovery-lab) | A local test chain that applies the rules, a scenario with five holders, an adversary that can compute discrete logarithms, and a demo |
+| [crates/recovery-private](crates/recovery-private) | The private tier: the same statements proved in zero knowledge with RISC Zero succinct receipts (separate workspace, needs the RISC Zero toolchain) |
+| [vectors/recovery-vectors.json](vectors/recovery-vectors.json) | Test vectors for other implementations |
+| [docs/RESULTS.md](docs/RESULTS.md) | Tests, measurements and the demo transcript from the first full run |
 
-A prototype with test vectors will follow.
+## Running it
+
+```
+cargo test --workspace --release
+cargo run --release -p recovery-lab --bin recovery-demo
+cargo run --release -p recovery-lab --bin recovery-vectors
+```
+
+Ironwood notes are built with the `orchard` crate (0.16, recoverable notes with lead byte 0x03). Transparent keys follow BIP 32 and BIP 44 with coin type 133, checked against the BIP 32 test vectors. Landing outputs use SLH-DSA-SHA2-128s through the `fips205` crate. The chain in `recovery-lab` is a model for testing the rules, not a node.
 
 ## License
 

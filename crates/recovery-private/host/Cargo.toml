@@ -1,0 +1,18 @@
+[package]
+name = "recovery-private"
+description = "Proves and verifies the private recovery statements with RISC Zero succinct (hash based) receipts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+risc0-zkvm = { version = "3.0.6", features = ["prove"] }
+recovery-methods = { path = "../methods" }
+recovery-private-types = { path = "../types" }
+zcash-recovery = { path = "../../zcash-recovery" }
+recovery-lab = { path = "../../recovery-lab" }
+bincode = "1.3"
+serde = "1"
+hex = "0.4"

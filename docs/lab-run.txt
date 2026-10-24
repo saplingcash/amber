@@ -1,0 +1,29 @@
+Every ZEC Recoverable: local lab run (simulated chain, test keys only)
+
+Parameters: commitment depth 6 blocks, dispute window 30 blocks
+
+ 1. Before the switch, at height 7:
+    Alice holds two Ironwood notes (12.00000000 ZEC and 3.00000000 ZEC) and spent a third.
+    Bob's HD wallet holds 7.00000000 ZEC at a revealed key and 5.00000000 ZEC at an unrevealed one; his account viewing key leaked.
+    Carol holds 4.00000000 ZEC at a non HD key that never spent.
+    Dave, an exchange hot wallet, holds 1000.00000000 ZEC at a revealed non HD key and registered with one self spend.
+    Erin holds 2.00000000 ZEC at a revealed non HD key and never registered.
+    Pools: transparent 1018.00000000 ZEC, Ironwood 24.00000000 ZEC.
+ 2. Frank shows a discrete logarithm of the canary point. The switch is active from height 9.
+ 3. Alice commits, waits 6 blocks, reveals her spending key and both openings (285 bytes of reveal data). She lands 14.99990000 ZEC.
+ 4. The adversary turns Bob's leaked account viewing key into keys, and files a weak claim (class P) on his unrevealed output.
+ 5. Bob reveals his m/44'/133' node. His class S claim overrides the weak one. He lands 11.99990000 ZEC; the adversary lands 0.00000000 ZEC.
+ 6. Carol reveals her never seen public key and lands 3.99990000 ZEC (matures after the dispute window).
+ 7. Dave opens his pre-switch registration, with no commitment needed, and lands 999.99990000 ZEC.
+ 8. Erin has no anchor: her key is public and she never registered. Her 2.00000000 ZEC stays frozen; nobody can take it.
+ 9. Frank's canary bounty: 50.00000000 ZEC.
+10. After the dispute window every landing is final. Claimed 1016.00000000 ZEC of 1018.00000000 ZEC transparent and 15.00000000 ZEC of 24.00000000 ZEC Ironwood.
+
+Measurements (this machine, release build):
+    Ironwood open check (key derivation, note commitment, nullifier): 2.05 ms per note
+    HD transparent check (three BIP 32 steps, Hash160): 0.11 ms per output
+    SLH-DSA-SHA2-128s sign: 655.4 ms
+    SLH-DSA-SHA2-128s verify: 0.63 ms
+    Sizes: commitment 32 B; Ironwood opening 84 B; SLH-DSA public key 32 B; signature 7856 B; registration OP_RETURN 39 B
+
+All steps behaved as designed. The attack catalogue runs with `cargo test -p recovery-lab`.

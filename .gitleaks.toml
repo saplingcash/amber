@@ -1,0 +1,19 @@
+# Secret scanning for this repository: the default gitleaks rules, plus one
+# path allowlist.
+#
+# vectors/recovery-vectors.json holds test vectors for other implementations.
+# It contains public hashes (key tags, commitments) and test-only values
+# (keys, seeds) derived deterministically from the public label
+# "zcash-recovery test vectors v1" by crates/recovery-lab/src/vectors.rs.
+# They control no funds. The test crates/recovery-lab/tests/vectors.rs checks
+# that the committed file equals what the generator computes, so nothing
+# written by hand can land in it.
+#
+# Every other file is scanned with the full default rules.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated test vectors: public hashes and test-only values from a public label"
+paths = ['''^vectors/recovery-vectors\.json$''']

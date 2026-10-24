@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = ["crates/zcash-recovery", "crates/recovery-lab"]
+# Built on its own: it needs the RISC Zero toolchain (see crates/recovery-private/README.md).
+exclude = ["crates/recovery-private"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["igor and the Sapling team"]
+repository = ""
+publish = false
+
+[workspace.dependencies]
+orchard = { version = "0.16", default-features = false, features = ["std"] }
+pasta_curves = "0.6"
+group = "0.14"
+ff = "0.14"
+k256 = { version = "0.13", features = ["arithmetic", "hash2curve", "ecdsa"] }
+hmac = "0.12"
+sha2 = "0.10"
+ripemd = "0.1"
+blake2b_simd = "1"
+fips205 = { version = "0.5", default-features = false, features = ["slh-dsa-sha2-128s", "default-rng"] }
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+
+[profile.release]
+debug = false

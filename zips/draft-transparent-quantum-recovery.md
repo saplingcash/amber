@@ -191,10 +191,11 @@ $\mathsf{RecoverySwitchHeight}$, P2PQ outputs MUST NOT be created.
 
 A recovery commitment is
 
-$$\mathsf{C} = \mathsf{H}_{\texttt{"ZcashRecov\_Commt"}}(\mathsf{anchorType} \,||\, \mathsf{anchorMaterial} \,||\, \mathsf{dest} \,||\, \mathsf{salt})$$
+$$\mathsf{C} = \mathsf{H}_{\texttt{"ZcashRecov\_Commt"}}(\mathsf{anchorType} \,||\, \mathsf{I2LEOSP}_{32}(\mathsf{len}(\mathsf{anchorMaterial})) \,||\, \mathsf{anchorMaterial} \,||\, \mathsf{dest} \,||\, \mathsf{salt})$$
 
-where $\mathsf{anchorType}$ is one byte, $\mathsf{anchorMaterial}$ is the
-encoding given below for that anchor type, and $\mathsf{salt}$ is 32 bytes.
+where $\mathsf{anchorType}$ is one byte (0x02 for HD, 0x03 for PREIMAGE),
+$\mathsf{anchorMaterial}$ is the encoding given below for that anchor type,
+prefixed by its length in bytes, and $\mathsf{salt}$ is 32 bytes.
 
 A recovery commitment bundle contains a list of 1 to 8 commitments, or a single
 32-byte BLAKE2b Merkle root of up to $2^{16}$ commitments, built with

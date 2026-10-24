@@ -1,0 +1,35 @@
+[package]
+name = "recovery-guests"
+description = "Guest programs for the private recovery statements"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "transparent_key"
+path = "src/bin/transparent_key.rs"
+
+[[bin]]
+name = "seed"
+path = "src/bin/seed.rs"
+
+[[bin]]
+name = "ironwood"
+path = "src/bin/ironwood.rs"
+
+[dependencies]
+risc0-zkvm = { version = "3.0.6", default-features = false, features = ["std", "getrandom"] }
+recovery-private-types = { path = "../../types" }
+k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+hmac = { version = "0.12", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+ripemd = { version = "0.1", default-features = false }
+blake2b_simd = { version = "1", default-features = false }
+orchard = { version = "0.16", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "thin"

@@ -1,0 +1,11 @@
+[package]
+name = "recovery-private-types"
+description = "Inputs and journal outputs shared by the private recovery guests and host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
