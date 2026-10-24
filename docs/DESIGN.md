@@ -226,7 +226,7 @@ Why a discrete logarithm adversary cannot steal: producing an sk whose BLAKE2b d
 
 Revealed: qsk, ak, nk, and the notes as in 6.1.
 
-Checks: `qk = H^qk(qsk)` (BLAKE3, ZIP 2005); `rivk_ext = H^rivk_ext_qk(ak, nk)`; then steps 2 to 7 of 6.1. This keeps the ZIP 2005 property that a hardware wallet never exposes ask: the device keeps ask, and qsk can be stored apart from it (ZIP 2005, "Key storage options"). For FROST keys it inherits the limitation stated on zips#1135: any single participant who holds qsk can recover the funds, because no post quantum multisignature exists yet to stop it.
+Checks: `qk = H^qk(qsk)` (BLAKE3, ZIP 2005); `rivk_ext = H^rivk_ext_qk(ak, nk)`; then steps 2 to 7 of 6.1. This keeps the ZIP 2005 property that a hardware wallet never exposes ask: the device keeps ask, and qsk can be stored apart from it (ZIP 2005, "Key storage options"). For FROST keys it inherits the limitation stated on zips#1135: any single participant who holds qsk can recover the funds, because no post quantum multisignature exists yet to stop it. As ZIP 2005 requires of its Recovery Protocol, a qsk claim also carries a RedDSA spend authorization signature under ak over the claim's commitment C (in the role of ZIP 2005's SigHash). While discrete logarithms are hard, for example after a governance switch thrown well ahead of any break, that signature keeps FROST's t of n threshold, and FROST participants sign without reconstructing ask. After a break it adds nothing, and the limitation above applies. An sk claim needs no such signature in the open tier, since sk itself is revealed. The lab models sk keys only.
 
 ### 6.3 Transparent HD wallets (class S)
 
@@ -295,7 +295,7 @@ Private claims hide the witness, so nobody can front run them. They need no comm
 
 The prototype in crates/recovery-private carries all three statements on RISC Zero 3.0.6 succinct receipts, and docs/RESULTS.md has the measurements. Three findings shape the design:
 
-1. **Size.** A succinct receipt is about 224 KB whatever the statement, and verifies in about 10 ms. At that size only two private claims would fit under the 500 KB per block cap on claim data. Private claims therefore need their own byte budget, or aggregation: one receipt that proves many claims at once, which RISC Zero supports by composing receipts. With aggregation the cost per claim falls toward the size of its journal (about 100 to 150 bytes).
+1. **Size.** A succinct receipt is about 224 KB whatever the statement, and verifies in about 10 ms. At that size only two private claims would fit under the 500 KB per block cap on claim data. Private claims are therefore aggregated: one receipt proves many claims at once, and the cost per claim falls toward the size of its journal (about 100 to 150 bytes). The aggregate guest verifies each claim's receipt inside the zkVM, and the prover resolves those verifications by hash based recursion (RISC Zero's lift, join and resolve) into one succinct receipt. The aggregate MUST stay post quantum: wrapping receipts in Groth16 or any other pairing based SNARK would shrink them to a few hundred bytes, but a discrete logarithm adversary could forge such proofs, which would defeat a recovery protocol built for after the break. Anyone can aggregate, since aggregation needs only the claims' receipts, not their witnesses. AGGREGATION_COST
 2. **Proving cost.** The transparent statements take about 3.7M and 11.5M cycles. The Ironwood statement takes about 118M cycles, IRONWOOD_COST. Almost all of it is Pallas arithmetic (the scalar multiplications and Sinsemilla) done in software, because the zkVM has no Pallas accelerator. A holder proves once per claim, so the cost is borne off chain.
 3. **Statement fit.** Each journal matched the open check on the same data, so the private tier enforces the same rules as the open tier, plus one public bit (senior or not) for settlement.
 
@@ -380,6 +380,33 @@ Per block caps, from these measurements: at most 200 claimed shielded notes per 
 8. **ZIP 312 (FROST).** FROST keys use the qsk branch (6.2).
 9. **Shielded assets.** ZIP 2005 states that its Recovery Protocol would also allow recovering notes made under the ZSA extension to the Orchard protocol (ZIPs 226 and 227), if that were deployed. Claims would then add an asset field.
 
+### 12.1 ZIP 2005's Recovery Protocol, point by point
+
+ZIP 2005 (status Proposed, deployed with the Ironwood pool in NU6.3) describes its Recovery Protocol "in outline but not in detail", and puts nothing of it in consensus yet. Its Proposed Recovery Statement asks for the following. This design meets each point, and the right column says how.
+
+| ZIP 2005 outline | This design |
+|---|---|
+| A proof of knowledge of sk (SoK^sk with BindKeys) or of qsk (SoK^qsk with qk = H^qk(qsk)), exactly one of the two | Open tier: sk or qsk revealed after a buried commitment (6.1, 6.2), so knowledge soundness is trivial and no post quantum proof system is needed. Private tier: the sk branch proved in the ironwood guest; the qsk branch is specified (6.2) but not yet in the guest or the lab |
+| The proof of knowledge signs the transaction's SigHash | The commitment C fixes the destination, salt and payment terms before the reveal; a private journal commits the destination and key tag. Nobody can redirect a claim (tested) |
+| The key derivations: ak, nk, rivk_ext or rivk_int, ivk not 0 or ⊥, pk_d = [ivk] g_d | The same checks, built on the orchard crate and covered by the vectors (6.1) |
+| The 0x03 note commitment rcm = H^rcm(0x03, noterepr), cm not ⊥ | The same; a holder who opens a note to a larger value is rejected (tested) |
+| A Merkle path in a rehashed commitment tree, leaves of (ρ, cm_x) under a collapsing hash | Leaves BLAKE2b("ZcashRecov_IwLea", ρ ‖ cm_x) in a BLAKE2b tree, vectored. The open tier needs no path, because validators index the Ironwood commitments; the private guest proves the path |
+| The nullifier nf = DeriveNullifier_nk(ρ, ψ, cm) is revealed | The same; double claims and notes spent before the switch are rejected (tested) |
+| A RedDSA signature under ak is still required, to keep FROST thresholds while discrete logarithms are hard | Adopted for qsk claims (6.2); not needed for sk claims in the open tier |
+| Legacy Orchard, Sapling, Sprout and OrchardZSA are switched off, and their remaining funds become "permanently unspendable" | One switch for every elliptic curve protocol (9), with recovery paths beyond Ironwood, listed below |
+
+Where this design goes further than the outline:
+
+1. **Safety now, privacy later.** Every check can run in the open with hashes alone, so recovery does not wait on the choice of a post quantum proof system.
+2. **Front running.** Commit, delay, reveal, key tags and "one anchor, one destination" stop anyone who sees a revealed key from taking its funds (5).
+3. **Transparent funds**, 70% of supply: HD wallets, never seen keys and pre break registrations, with a draft for ZIP 2007 (6.3 to 6.5).
+4. **Older shielded notes.** 0x02 Orchard and Sapling notes through a type N registration made before any break (6.6), and an analysis for Sprout (6.7).
+5. **The switch itself**: a governance height plus a canary with a bounty (9).
+6. **Somewhere to land**: outputs locked by SLH-DSA (8).
+7. **Counterfeit made before the switch**: settlement in tiers by note age, never more than each pool holds (5.7).
+8. **Concrete rules**: consensus fees, per block caps and stamps, with measured parameters (5.6, 11).
+9. **Evidence**: a lab with an adversary that knows every discrete logarithm, test vectors, and private tier receipts with measured costs, including aggregation (7).
+
 ## 13. Deployment in stages
 
 1. **Stage 0, no consensus change.** Publish the registry format (section 6.8) as a standards ZIP so wallets and custodians can register now. Wallets keep migrating funds to Ironwood. Publish a daily measure of exposed transparent value.
@@ -410,6 +437,7 @@ For review by protocol cryptographers:
 6. The shape of the settlement rule (section 5.7), and whether any observable could separate counterfeit from honest notes.
 7. Canary suites for Jubjub and BLS12-381.
 8. Aggregation of private claims (section 7): a receipt is about 224 KB, so private claims should be aggregated, many per receipt, or given their own byte budget per block.
+9. Binding proof of work stamps to a recent block hash, so they cannot be stockpiled (section 5.6).
 
 For the community:
 

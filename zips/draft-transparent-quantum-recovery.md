@@ -657,7 +657,12 @@ anchor must use that anchor's destination. The private form needs a
 post-quantum knowledge-sound proof system and is left to a later ZIP. The
 `recovery-private` crate in this repository prototypes both statements as
 hash based succinct STARK receipts, with the destination and key tag in the
-public output; its measurements are in `docs/RESULTS.md`.
+public output; its measurements are in `docs/RESULTS.md`. A hash based
+receipt is about 224 KB, so private claims would be aggregated many to a
+receipt by recursion. The private form MUST NOT rely on a pairing based or
+other discrete logarithm based proof, including for aggregation or
+compression: an adversary that can compute discrete logarithms could forge
+it.
 
 ## Grover
 

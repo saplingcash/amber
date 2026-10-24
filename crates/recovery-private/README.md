@@ -7,6 +7,7 @@ The private tier of recovery (docs/DESIGN.md section 7): the same statements as 
 | transparent_key | knowledge of the ECDSA key whose public key hashes to a P2PKH output | the public key |
 | seed | knowledge of a seed whose BIP 44 key at m/44'/133'/account'/change/index hashes to a P2PKH output | the seed, the m/44'/133' node and the path |
 | ironwood | knowledge of a spending key and a recoverable note opening whose (rho, cmx) leaf is in the rehashed tree and whose nullifier is the one revealed; one public bit says whether the note is senior for settlement | the key, the address, rho, rseed and the note's position. Public: the value, the nullifier, the tree root, the senior boundary and bit |
+| aggregate | every listed claim is the journal of a valid receipt of an allowed guest, each listed once | nothing: it is public data. One receipt replaces many, by hash based recursion |
 
 Each journal also commits the destination and the anchor's key tag. The transparent statements reveal the output's public key hash, which is already on chain.
 
@@ -20,8 +21,13 @@ RISC0_DEV_MODE=1 cargo run --release -p recovery-private -- dev
 env -u RISC0_DEV_MODE cargo run --release -p recovery-private -- transparent-key
 env -u RISC0_DEV_MODE cargo run --release -p recovery-private -- seed
 env -u RISC0_DEV_MODE cargo run --release -p recovery-private -- ironwood
+# aggregation: prove N claims once and save them, then aggregate the first N
+env -u RISC0_DEV_MODE cargo run --release -p recovery-private -- inner 32
+env -u RISC0_DEV_MODE cargo run --release -p recovery-private -- aggregate 2
+env -u RISC0_DEV_MODE cargo run --release -p recovery-private -- aggregate 8
+env -u RISC0_DEV_MODE cargo run --release -p recovery-private -- aggregate 32
 ```
 
 A real run refuses to start while `RISC0_DEV_MODE` is set to any value, and stops with an error if a receipt is not a succinct receipt, so a fake receipt can never be reported as a real measurement. `dev` is the only command that accepts fake receipts, and its table is labelled as such. `RECOVERY_SEGMENT_PO2` (16 to 22) lowers the prover's memory use.
 
-Status: builds and runs with real succinct receipts; every journal matches the open check on the same data. Measurements are in docs/RESULTS.md. The guest sources are kept exactly as measured, so their image ids match the recorded runs.
+Status: builds and runs with real succinct receipts; every journal matches the open check on the same data. Measurements are in docs/RESULTS.md. The statement guests are kept exactly as measured, so their image ids match the recorded runs. The aggregate guest never wraps receipts in a pairing based SNARK, which a discrete logarithm adversary could forge.

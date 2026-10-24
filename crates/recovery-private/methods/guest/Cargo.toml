@@ -20,6 +20,10 @@ path = "src/bin/seed.rs"
 name = "ironwood"
 path = "src/bin/ironwood.rs"
 
+[[bin]]
+name = "aggregate"
+path = "src/bin/aggregate.rs"
+
 [dependencies]
 risc0-zkvm = { version = "3.0.6", default-features = false, features = ["std", "getrandom"] }
 recovery-private-types = { path = "../../types" }

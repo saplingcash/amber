@@ -11,15 +11,23 @@
 //! Plumbing check with fake receipts:
 //! `RISC0_DEV_MODE=1 cargo run --release -p recovery-private -- dev`
 //!
+//! Aggregation, hash based recursion of many claims into one succinct receipt:
+//! `cargo run --release -p recovery-private -- inner <N>` proves N transparent
+//! key claims with distinct keys and saves their receipts, then
+//! `cargo run --release -p recovery-private -- aggregate <N>` proves one
+//! receipt for the first N of them.
+//!
 //! `RECOVERY_SEGMENT_PO2` (optional, 16 to 22) sets the segment size, to
-//! lower the prover's memory use.
+//! lower the prover's memory use. `RECOVERY_RECEIPT_DIR` (default `receipts`)
+//! is where `inner` saves receipts and `aggregate` reads them.
 
 use std::time::Instant;
 
 use recovery_lab::rng::DetRng;
 use recovery_lab::wallet::{HdWallet, IronwoodWallet};
 use recovery_methods::{
-    IRONWOOD_ELF, IRONWOOD_ID, SEED_ELF, SEED_ID, TRANSPARENT_KEY_ELF, TRANSPARENT_KEY_ID,
+    AGGREGATE_ELF, AGGREGATE_ID, IRONWOOD_ELF, IRONWOOD_ID, SEED_ELF, SEED_ID, TRANSPARENT_KEY_ELF,
+    TRANSPARENT_KEY_ID,
 };
 use recovery_private_types::*;
 use risc0_zkvm::{default_prover, ExecutorEnv, InnerReceipt, ProverOpts, Receipt};
@@ -62,8 +70,25 @@ fn prove<I: Serialize, O: DeserializeOwned>(
     input: &I,
     real: bool,
 ) -> (O, Report) {
+    let (out, _, report) = prove_with(name, elf, id, input, &[], real);
+    (out, report)
+}
+
+/// Proves with `assumptions`: receipts whose claims the guest verifies with
+/// `env::verify`. The prover resolves them into one unconditional receipt.
+fn prove_with<I: Serialize, O: DeserializeOwned>(
+    name: &'static str,
+    elf: &[u8],
+    id: [u32; 8],
+    input: &I,
+    assumptions: &[Receipt],
+    real: bool,
+) -> (O, Receipt, Report) {
     let mut builder = ExecutorEnv::builder();
     builder.write(input).expect("write");
+    for a in assumptions {
+        builder.add_assumption(a.clone());
+    }
     if let Ok(po2) = std::env::var("RECOVERY_SEGMENT_PO2") {
         let po2: u32 = po2.parse().expect("RECOVERY_SEGMENT_PO2 is a number");
         assert!(
@@ -87,6 +112,7 @@ fn prove<I: Serialize, O: DeserializeOwned>(
     let receipt_bytes = bincode::serialize(&receipt).expect("serialize").len();
     (
         out,
+        receipt,
         Report {
             name,
             kind,
@@ -196,8 +222,116 @@ fn ironwood(rng: &mut DetRng, real: bool) -> Report {
     r
 }
 
+fn receipt_dir() -> std::path::PathBuf {
+    std::env::var_os("RECOVERY_RECEIPT_DIR")
+        .map(Into::into)
+        .unwrap_or_else(|| "receipts".into())
+}
+
+/// Proves `n` transparent key claims with distinct keys, checks each journal,
+/// and returns the receipts (saved to the receipt directory if `save`).
+fn inner(n: usize, real: bool, save: bool) -> (Vec<Receipt>, Vec<Report>) {
+    let mut rng = DetRng::new("zcash-recovery aggregation claims v1");
+    let dir = receipt_dir();
+    if save {
+        std::fs::create_dir_all(&dir).expect("receipt directory");
+    }
+    let mut receipts = vec![];
+    let mut reports = vec![];
+    for i in 0..n {
+        let key = recovery_lab::wallet::TransparentKey::random(&mut rng);
+        let dest = rng.bytes32();
+        let (out, receipt, report): (TransparentKeyOutput, _, _) = prove_with(
+            "inner claim",
+            TRANSPARENT_KEY_ELF,
+            TRANSPARENT_KEY_ID,
+            &TransparentKeyInput {
+                secret: key.secret,
+                dest,
+            },
+            &[],
+            real,
+        );
+        assert_eq!(out.pubkey_hash, hash160(&key.public));
+        assert_eq!(out.dest, dest);
+        if save {
+            let bytes = bincode::serialize(&receipt).expect("serialize");
+            std::fs::write(dir.join(format!("claim-{i}.bin")), bytes).expect("save receipt");
+        }
+        receipts.push(receipt);
+        reports.push(report);
+    }
+    (receipts, reports)
+}
+
+/// Loads the first `n` saved claim receipts, checking each one.
+fn load_inner(n: usize, real: bool) -> Vec<Receipt> {
+    let dir = receipt_dir();
+    (0..n)
+        .map(|i| {
+            let path = dir.join(format!("claim-{i}.bin"));
+            let bytes = std::fs::read(&path).unwrap_or_else(|_| {
+                eprintln!(
+                    "ERROR: {} is missing; run `inner {n}` first.",
+                    path.display()
+                );
+                std::process::exit(2);
+            });
+            let r: Receipt = bincode::deserialize(&bytes).expect("receipt");
+            receipt_kind(&r, real);
+            r.verify(TRANSPARENT_KEY_ID)
+                .expect("saved receipt verifies");
+            r
+        })
+        .collect()
+}
+
+/// One receipt for all the claims in `receipts`.
+fn aggregate(receipts: &[Receipt], real: bool) -> (Report, usize) {
+    let allowed = vec![TRANSPARENT_KEY_ID, SEED_ID, IRONWOOD_ID];
+    let claims: Vec<([u32; 8], Vec<u8>)> = receipts
+        .iter()
+        .map(|r| (TRANSPARENT_KEY_ID, r.journal.bytes.clone()))
+        .collect();
+    let input = (allowed.clone(), claims.clone());
+    let (out, receipt, report): ((Vec<[u32; 8]>, Vec<([u32; 8], Vec<u8>)>), _, _) = prove_with(
+        "aggregate",
+        AGGREGATE_ELF,
+        AGGREGATE_ID,
+        &input,
+        receipts,
+        real,
+    );
+    assert_eq!(out, input, "the aggregate journal lists every claim");
+    (report, receipt.journal.bytes.len())
+}
+
+fn print_aggregate(n: usize, r: &Report, journal: usize) {
+    println!(
+        "{:<10} {:>10} {:>14} {:>9} {:>12} {:>12} {:>14} {:>14}",
+        "claims",
+        "receipt",
+        "cycles",
+        "segments",
+        "prove (s)",
+        "verify (ms)",
+        "receipt (B)",
+        "journal (B)"
+    );
+    println!(
+        "{:<10} {:>10} {:>14} {:>9} {:>12.1} {:>12.1} {:>14} {:>14}",
+        n, r.kind, r.cycles, r.segments, r.prove_s, r.verify_ms, r.receipt_bytes, journal
+    );
+}
+
 fn main() {
     let which = std::env::args().nth(1).unwrap_or_else(|| "all".into());
+    let count: Option<usize> = std::env::args().nth(2).map(|n| {
+        n.parse().unwrap_or_else(|_| {
+            eprintln!("ERROR: the claim count must be a number");
+            std::process::exit(2);
+        })
+    });
     let dev_env = std::env::var_os("RISC0_DEV_MODE");
     let real = which != "dev";
     if real && dev_env.is_some() {
@@ -208,8 +342,40 @@ fn main() {
         eprintln!("ERROR: `dev` makes fake receipts and needs RISC0_DEV_MODE=1.");
         std::process::exit(2);
     }
+    let usage = "usage: recovery-private <transparent-key | seed | ironwood | all | dev | inner N | aggregate N>";
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(0);
+    if which == "inner" || which == "aggregate" {
+        let n = match count {
+            Some(n) if n >= 1 => n,
+            _ => {
+                eprintln!("{usage}");
+                std::process::exit(2);
+            }
+        };
+        if which == "inner" {
+            let (_, reports) = inner(n, real, true);
+            let total: f64 = reports.iter().map(|r| r.prove_s).sum();
+            println!(
+                "Saved {n} REAL succinct claim receipts to {} ({threads} threads available): {:.1} s of proving, {:.1} s each on average.",
+                receipt_dir().display(),
+                total,
+                total / n as f64
+            );
+        } else {
+            let receipts = load_inner(n, real);
+            let (report, journal) = aggregate(&receipts, real);
+            println!(
+                "Aggregation of {n} claims, REAL succinct receipt ({threads} threads available):"
+            );
+            print_aggregate(n, &report, journal);
+            println!("The aggregate journal lists every claim.");
+        }
+        return;
+    }
     if !["transparent-key", "seed", "ironwood", "all", "dev"].contains(&which.as_str()) {
-        eprintln!("usage: recovery-private <transparent-key | seed | ironwood | all | dev>");
+        eprintln!("{usage}");
         std::process::exit(2);
     }
     let all = which == "all" || which == "dev";
@@ -224,9 +390,13 @@ fn main() {
     if which == "ironwood" || all {
         reports.push(ironwood(&mut rng, real));
     }
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(0);
+    // The plumbing check also aggregates two claims.
+    let dev_aggregate = if real {
+        None
+    } else {
+        let (receipts, _) = inner(2, real, false);
+        Some(aggregate(&receipts, real))
+    };
     if real {
         println!(
             "Private recovery statements, REAL succinct receipts ({threads} threads available):"
@@ -243,6 +413,9 @@ fn main() {
             "{:<16} {:>10} {:>14} {:>9} {:>12.1} {:>12.1} {:>14}",
             r.name, r.kind, r.cycles, r.segments, r.prove_s, r.verify_ms, r.receipt_bytes
         );
+    }
+    if let Some((report, journal)) = dev_aggregate {
+        print_aggregate(2, &report, journal);
     }
     println!("All journals match the open checks.");
 }
