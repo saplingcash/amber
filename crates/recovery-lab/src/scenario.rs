@@ -26,6 +26,9 @@ pub const LAB_PARAMS: Params = Params {
     max_claimed_coins_per_block: 2000,
     claim_fee_per_coin: 5000,
     claim_fee_per_byte: 1,
+    claim_window: 200,
+    settlement_epoch: 40,
+    senior_age: 100,
 };
 
 /// One zatoshi based unit for readability.

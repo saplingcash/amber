@@ -118,12 +118,37 @@ pub fn all() -> Value {
         "signature": hex::encode(sig),
     });
 
+    let leaf_cm = rng.bytes32();
+    let leaf_open = rng.bytes(84);
+    let leaf_nf = rng.bytes32();
+    let leaf_tag = rng.bytes32();
+    let leaf_dest = rng.bytes32();
+    let leaf_salt = rng.bytes32();
+    let type_n = json!({
+        "pool": 2,
+        "cmx": hex::encode(leaf_cm),
+        "opening": hex::encode(&leaf_open),
+        "nf": hex::encode(leaf_nf),
+        "key_tag": hex::encode(leaf_tag),
+        "dest": hex::encode(leaf_dest),
+        "salt": hex::encode(leaf_salt),
+        "leaf": hex::encode(zcash_recovery::registry::note_leaf(2, &leaf_cm, &leaf_open, &leaf_nf, &leaf_tag, &leaf_dest, &leaf_salt)),
+    });
+    let iw_rho = rng.bytes32();
+    let iw_cmx = rng.bytes32();
+    let ironwood_leaf = json!({
+        "rho": hex::encode(iw_rho),
+        "cmx": hex::encode(iw_cmx),
+        "leaf": hex::encode(zcash_recovery::hash::ironwood_leaf(&iw_rho, &iw_cmx)),
+    });
+
     let canary = json!({
         "message": String::from_utf8_lossy(zcash_recovery::canary::CANARY_MESSAGE),
         "secp256k1_dst": String::from_utf8_lossy(zcash_recovery::canary::SECP256K1_DST),
         "secp256k1_point": hex::encode(canary_point(CanaryCurve::Secp256k1)),
         "pallas_domain": zcash_recovery::canary::PALLAS_DOMAIN,
         "pallas_point": hex::encode(canary_point(CanaryCurve::Pallas)),
+        "vesta_point": hex::encode(canary_point(CanaryCurve::Vesta)),
     });
 
     json!({
@@ -134,5 +159,7 @@ pub fn all() -> Value {
         "ironwood_open_check": ironwood,
         "p2pq_slh_dsa_sha2_128s": p2pq,
         "canary": canary,
+        "type_n_leaf": type_n,
+        "rehashed_ironwood_leaf": ironwood_leaf,
     })
 }

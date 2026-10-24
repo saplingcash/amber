@@ -4,7 +4,8 @@
     "pallas_domain": "z.cash:QuantumCanary",
     "pallas_point": "3add1f1cca739c8809893c01e007368f46043ddc2ab168653aa07a1dcd6b90af",
     "secp256k1_dst": "Zcash-QuantumCanary-V1-secp256k1_XMD:SHA-256_SSWU_RO_",
-    "secp256k1_point": "03cc3126ef81f1a08daf839adfe6b9006460a3f8ba9b4d269c40a5f4c157c404e0"
+    "secp256k1_point": "03cc3126ef81f1a08daf839adfe6b9006460a3f8ba9b4d269c40a5f4c157c404e0",
+    "vesta_point": "11de000659a38c83e55a45b4966e820887825f611afbaf4920a26b82a85d7330"
   },
   "commitments": [
     {
@@ -141,5 +142,20 @@
     "op_return_script": "6a255a51523154012ceef35156fccb38241463819a4dfb8ea8ec724c35a6f6e8500e3e1656c6c7",
     "salt": "3a254d86eb6eb8bfccbf63e455ab74c0c71f92c150ffab21f76f5dea152e83ec",
     "type_t_payload": "012ceef35156fccb38241463819a4dfb8ea8ec724c35a6f6e8500e3e1656c6c7"
+  },
+  "rehashed_ironwood_leaf": {
+    "cmx": "d88c950704c204afcfc23c8b5212dc74855f55af7630d9c685b1231dfa18adae",
+    "leaf": "9a1128cca1c7a9104d090a9345c7a425648bc787632c5f64f10b2fb9055d2bf4",
+    "rho": "f1b7f3acf0ede0bdd5d50b5b56a698f45c002f845a8f601fdd64c5ce18182b31"
+  },
+  "type_n_leaf": {
+    "cmx": "056f8c49575411dbdf61dd8aac19199aeba5773ebcc1d4ef532549e488f73156",
+    "dest": "20beb597148925aa0bc90ee602bd52a58140de9bbd4e90f438d719f63ee9559a",
+    "key_tag": "58eca9d50d54f03b48603fb6d6fcf3d5188826da6cc43a86d446bc7542292763",
+    "leaf": "dbbe6395840b0d8f2ff352cd13ef23b7a2a4ea02d407dffc42be26802e954acc",
+    "nf": "f1ace830193d5982b4b22f0cb8c9dc3d343aeb6c53ba134300db79b97b76683f",
+    "opening": "fa523e38e80a23017bc73943ae04abecfe34bf12e5a1dc72e98f1e4c8eb8ed7d8e5b4d756be9e54f72e77288549d1c4b0ffad6f78c7448f09070ffd4768ab30dded28eaaa298d98a94b5df6c9f716035ab01ab90",
+    "pool": 2,
+    "salt": "5558b1574548e50dc871b63e718454f2973f36ad0eb874e8b86f3d110cc38206"
   }
 }

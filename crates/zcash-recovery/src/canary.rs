@@ -10,7 +10,7 @@ use k256::elliptic_curve::hash2curve::{ExpandMsgXmd, GroupDigest};
 use k256::elliptic_curve::sec1::ToEncodedPoint;
 use k256::elliptic_curve::PrimeField as _;
 use pasta_curves::arithmetic::CurveExt;
-use pasta_curves::pallas;
+use pasta_curves::{pallas, vesta};
 use sha2::Sha256;
 
 use crate::Error;
@@ -19,7 +19,7 @@ use crate::Error;
 pub const CANARY_MESSAGE: &[u8] = b"Zcash quantum canary v1";
 /// Domain separation tag for hashing to secp256k1 (RFC 9380 style).
 pub const SECP256K1_DST: &[u8] = b"Zcash-QuantumCanary-V1-secp256k1_XMD:SHA-256_SSWU_RO_";
-/// Domain for hashing to Pallas with pasta_curves' hash_to_curve.
+/// Domain for hashing to Pallas and Vesta with pasta_curves' hash_to_curve.
 pub const PALLAS_DOMAIN: &str = "z.cash:QuantumCanary";
 
 /// A curve on which a canary can be shown.
@@ -27,8 +27,10 @@ pub const PALLAS_DOMAIN: &str = "z.cash:QuantumCanary";
 pub enum CanaryCurve {
     /// secp256k1 (transparent ECDSA).
     Secp256k1,
-    /// Pallas (Orchard and Ironwood).
+    /// Pallas (Orchard and Ironwood keys and commitments).
     Pallas,
+    /// Vesta (the Halo 2 proof system used by Orchard and Ironwood).
+    Vesta,
 }
 
 /// The canary point for a curve, as a compressed encoding.
@@ -44,6 +46,10 @@ pub fn canary_point(curve: CanaryCurve) -> Vec<u8> {
         }
         CanaryCurve::Pallas => {
             let p = pallas::Point::hash_to_curve(PALLAS_DOMAIN)(CANARY_MESSAGE);
+            p.to_bytes().to_vec()
+        }
+        CanaryCurve::Vesta => {
+            let p = vesta::Point::hash_to_curve(PALLAS_DOMAIN)(CANARY_MESSAGE);
             p.to_bytes().to_vec()
         }
     }
@@ -64,6 +70,11 @@ pub fn generator_times(curve: CanaryCurve, x: &[u8; 32]) -> Result<Vec<u8>, Erro
                     .ok_or(Error::InvalidKey)?;
             Ok((pallas::Point::generator() * s).to_bytes().to_vec())
         }
+        CanaryCurve::Vesta => {
+            let s = Option::<vesta::Scalar>::from(<vesta::Scalar as ff::PrimeField>::from_repr(*x))
+                .ok_or(Error::InvalidKey)?;
+            Ok((vesta::Point::generator() * s).to_bytes().to_vec())
+        }
     }
 }
 
@@ -83,14 +94,18 @@ mod tests {
 
     #[test]
     fn canary_points_are_stable_and_distinct_from_small_multiples() {
-        for curve in [CanaryCurve::Secp256k1, CanaryCurve::Pallas] {
+        for curve in [
+            CanaryCurve::Secp256k1,
+            CanaryCurve::Pallas,
+            CanaryCurve::Vesta,
+        ] {
             let p = canary_point(curve);
             assert_eq!(p, canary_point(curve));
             for k in 1u8..=16 {
                 let mut x = [0u8; 32];
                 match curve {
                     CanaryCurve::Secp256k1 => x[31] = k,
-                    CanaryCurve::Pallas => x[0] = k,
+                    CanaryCurve::Pallas | CanaryCurve::Vesta => x[0] = k,
                 }
                 assert!(check_canary(curve, &x, &p).is_err());
             }

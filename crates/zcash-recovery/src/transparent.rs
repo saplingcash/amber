@@ -153,6 +153,19 @@ pub fn is_allowed_p2sh_redeem_script(s: &[u8]) -> bool {
     p2pk || p2pkh
 }
 
+/// Whether `s` is a 33-byte compressed (0x02, 0x03) or 65-byte uncompressed
+/// (0x04) SEC1 public key encoding. Old wallets may have used uncompressed keys.
+pub fn is_public_key_encoding(s: &[u8]) -> bool {
+    (s.len() == 33 && (s[0] == 0x02 || s[0] == 0x03)) || (s.len() == 65 && s[0] == 0x04)
+}
+
+/// The 65-byte uncompressed SEC1 encoding of the public key for a private key.
+pub fn uncompressed_public_key(key: &[u8; 32]) -> Result<[u8; 65], Error> {
+    let sk = SecretKey::from_bytes(key.into()).map_err(|_| Error::InvalidKey)?;
+    let enc = sk.public_key().to_encoded_point(false);
+    Ok(enc.as_bytes().try_into().expect("65 bytes"))
+}
+
 /// Checks a preimage anchor against an output script.
 ///
 /// The caller must separately check that the preimage was never revealed on
@@ -160,7 +173,7 @@ pub fn is_allowed_p2sh_redeem_script(s: &[u8]) -> bool {
 pub fn check_preimage(preimage: &[u8], script: &Script) -> Result<(), Error> {
     let h = hash160(preimage);
     match script {
-        Script::P2pkh(pkh) if *pkh == h && preimage.len() == 33 => Ok(()),
+        Script::P2pkh(pkh) if *pkh == h && is_public_key_encoding(preimage) => Ok(()),
         Script::P2sh(sh) if *sh == h && is_allowed_p2sh_redeem_script(preimage) => Ok(()),
         _ => Err(Error::AnchorMismatch),
     }
@@ -232,6 +245,11 @@ mod tests {
         p2pk.extend_from_slice(&pk);
         p2pk.push(0xac);
         assert!(check_preimage(&p2pk, &Script::P2sh(hash160(&p2pk))).is_ok());
+        // An uncompressed key from an old wallet is accepted for its own P2PKH.
+        let secret = reduce_to_scalar_bytes(&[3u8; 32]);
+        let uncompressed = uncompressed_public_key(&secret).unwrap();
+        assert!(check_preimage(&uncompressed, &Script::P2pkh(hash160(&uncompressed))).is_ok());
+        assert!(check_preimage(&uncompressed, &Script::P2pkh(hash160(&pk))).is_err());
         // A 1 of 1 bare multisig redeem script is not an allowed form.
         let mut multisig = vec![0x51, 0x21];
         multisig.extend_from_slice(&pk);

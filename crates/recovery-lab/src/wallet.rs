@@ -116,6 +116,19 @@ impl IronwoodWallet {
     /// Makes a recoverable (0x03) note of `value` to this account's address
     /// at `index`, as an Ironwood output would.
     pub fn receive(&self, rng: &mut DetRng, index: u32, internal: bool, value: u64) -> HeldNote {
+        self.receive_version(rng, index, internal, value, NoteVersion::V3)
+    }
+
+    /// Makes a note of a given plaintext version: 0x02 for the Orchard pool
+    /// before NU6.3, 0x03 for the Ironwood pool.
+    pub fn receive_version(
+        &self,
+        rng: &mut DetRng,
+        index: u32,
+        internal: bool,
+        value: u64,
+        version: NoteVersion,
+    ) -> HeldNote {
         let scope = if internal {
             Scope::Internal
         } else {
@@ -138,7 +151,7 @@ impl IronwoodWallet {
                 NoteValue::from_raw(value),
                 rho,
                 rseed,
-                NoteVersion::V3,
+                version,
             )) else {
                 continue;
             };

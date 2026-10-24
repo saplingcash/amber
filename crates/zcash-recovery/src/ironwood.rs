@@ -28,6 +28,20 @@ pub struct IronwoodOpening {
     pub rseed: [u8; 32],
 }
 
+impl IronwoodOpening {
+    /// The 84-byte encoding used in registrations and claims:
+    /// diversifier || internal || value (LE) || rho || rseed.
+    pub fn to_bytes(&self) -> [u8; 84] {
+        let mut out = [0u8; 84];
+        out[..11].copy_from_slice(&self.diversifier);
+        out[11] = self.internal as u8;
+        out[12..20].copy_from_slice(&self.value.to_le_bytes());
+        out[20..52].copy_from_slice(&self.rho);
+        out[52..].copy_from_slice(&self.rseed);
+        out
+    }
+}
+
 /// What an opening proves once checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CheckedIronwoodNote {
@@ -43,6 +57,19 @@ pub struct CheckedIronwoodNote {
 pub fn rebuild_note(
     sk: &[u8; 32],
     opening: &IronwoodOpening,
+) -> Result<(Note, FullViewingKey), Error> {
+    rebuild_note_version(sk, opening, NoteVersion::V3)
+}
+
+/// Rebuilds an Orchard-protocol note of the given plaintext version.
+///
+/// Version 0x02 notes (the Orchard pool before NU6.3) are not binding against
+/// a discrete logarithm adversary on their own; their openings must be fixed
+/// by a type N registration made before the break (DESIGN.md section 6.6).
+pub fn rebuild_note_version(
+    sk: &[u8; 32],
+    opening: &IronwoodOpening,
+    version: NoteVersion,
 ) -> Result<(Note, FullViewingKey), Error> {
     let sk = Option::<SpendingKey>::from(SpendingKey::from_bytes(*sk)).ok_or(Error::InvalidKey)?;
     let fvk = FullViewingKey::from(&sk);
@@ -60,7 +87,7 @@ pub fn rebuild_note(
         NoteValue::from_raw(opening.value),
         rho,
         rseed,
-        NoteVersion::V3,
+        version,
     ))
     .ok_or(Error::InvalidOpening)?;
     Ok((note, fvk))
@@ -74,7 +101,16 @@ pub fn check_opening(
     sk: &[u8; 32],
     opening: &IronwoodOpening,
 ) -> Result<CheckedIronwoodNote, Error> {
-    let (note, fvk) = rebuild_note(sk, opening)?;
+    check_opening_version(sk, opening, NoteVersion::V3)
+}
+
+/// Checks an opening of a note of the given plaintext version.
+pub fn check_opening_version(
+    sk: &[u8; 32],
+    opening: &IronwoodOpening,
+    version: NoteVersion,
+) -> Result<CheckedIronwoodNote, Error> {
+    let (note, fvk) = rebuild_note_version(sk, opening, version)?;
     let cmx = ExtractedNoteCommitment::from(note.commitment()).to_bytes();
     let nf = note.nullifier(&fvk).to_bytes();
     Ok(CheckedIronwoodNote {

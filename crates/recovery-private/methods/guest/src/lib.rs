@@ -15,6 +15,8 @@ use sha2::{Digest, Sha256, Sha512};
 pub const PERS_KEY_TAG: &[u8; 16] = b"ZcashRecov_KeyTg";
 /// Personalization for Merkle nodes (same as `zcash_recovery::hash::PERS_MERKLE`).
 pub const PERS_MERKLE: &[u8; 16] = b"ZcashRecov_Merkl";
+/// Personalization for rehashed Ironwood tree leaves (same as `zcash_recovery::hash::PERS_IRONWOOD_LEAF`).
+pub const PERS_IRONWOOD_LEAF: &[u8; 16] = b"ZcashRecov_IwLea";
 /// BIP 32 hardened offset.
 pub const HARDENED: u32 = 0x8000_0000;
 

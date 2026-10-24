@@ -8,6 +8,7 @@ use recovery_lab::chain::{
 use recovery_lab::scenario::{Landing, World, LAB_PARAMS, ZEC};
 use recovery_lab::wallet::TransparentKey;
 use zcash_recovery::canary::CanaryCurve;
+use zcash_recovery::ironwood::IronwoodOpening;
 use zcash_recovery::registry::{transparent_payload, Registration};
 use zcash_recovery::transparent::{ExtendedPrivateKey, HARDENED};
 use zcash_recovery::{Anchor, Params, Terms};
@@ -48,6 +49,24 @@ fn rejected_with(r: Vec<(Tx, Reject)>, text: &str) {
     assert_eq!(r.len(), 1, "expected one rejection, got {r:?}");
     let msg = r[0].1.to_string();
     assert!(msg.contains(text), "expected `{text}`, got `{msg}`");
+}
+
+/// Mines until every queued shielded claim has settled.
+fn settle(w: &mut World) {
+    w.lab
+        .mine_empty(LAB_PARAMS.claim_window + LAB_PARAMS.commit_depth);
+}
+
+fn landed(w: &World, d: [u8; 32]) -> u64 {
+    w.lab
+        .state()
+        .utxos
+        .values()
+        .filter_map(|o| match o {
+            TxOut::P2pq { dest, value, .. } if *dest == d => Some(*value),
+            _ => None,
+        })
+        .sum()
 }
 
 fn alice_claim(w: &mut World) -> (Tx, Position, [u8; 32]) {
@@ -116,6 +135,7 @@ fn honest_holders_recover_everything_recoverable() {
     assert!(w.lab.mine_with(vec![], vec![tx]).is_empty());
 
     // Every landing matures and can be spent with SLH-DSA.
+    settle(&mut w);
     w.lab.mine_empty(LAB_PARAMS.dispute_window);
     let s = w.lab.state();
     let landings: Vec<_> = s
@@ -278,17 +298,9 @@ fn a_shallow_reorg_does_not_help_a_front_runner() {
         vec![claim(anchor, cpos, thief, csalt, items), tx.clone()],
     );
     rejected_with(r, "not deep enough");
-    // Alice's claim, re-included, landed in the same block.
-    let paid: u64 = w
-        .lab
-        .state()
-        .utxos
-        .values()
-        .filter_map(|o| match o {
-            TxOut::P2pq { dest, value, .. } if *dest == w.alice_landing.dest => Some(*value),
-            _ => None,
-        })
-        .sum();
+    // Alice's claim, re-included in the same block, settles for her.
+    settle(&mut w);
+    let paid = landed(&w, w.alice_landing.dest);
     let Tx::Claim(c) = &tx else { panic!() };
     assert_eq!(
         paid,
@@ -546,86 +558,295 @@ fn canaries_and_landings_check_their_cryptography() {
     rejected_with(r, "only after the switch");
 
     w.throw_canary();
-    let (tx, _, _) = alice_claim(&mut w);
-    assert!(w.lab.mine_with(vec![], vec![tx]).is_empty());
+    // Carol's class P claim lands with the dispute window as maturity.
+    let pre = Anchor::TransparentPreimage(w.carol.0.public.to_vec());
+    let (salt, pos) = {
+        let d = w.carol_landing.dest;
+        commit_and_wait(&mut w, &pre, d)
+    };
+    let item = ClaimItem::Transparent {
+        outpoint: w.carol.1,
+    };
+    assert!(w
+        .lab
+        .mine_with(
+            vec![],
+            vec![claim(pre, pos, w.carol_landing.dest, salt, vec![item])]
+        )
+        .is_empty());
     let (op, value) = w
         .lab
         .state()
         .utxos
         .iter()
         .find_map(|(op, o)| match o {
-            TxOut::P2pq { dest, value, .. } if *dest == w.alice_landing.dest => Some((*op, *value)),
+            TxOut::P2pq { dest, value, .. } if *dest == w.carol_landing.dest => Some((*op, *value)),
             _ => None,
         })
         .unwrap();
-    let thief = Landing::new(&mut w.rng);
-    // Before maturity, and with the wrong key, the landing cannot be spent.
-    let mut spend = Tx::P2pqSpend {
-        input: op,
-        public_key: thief.key.public.to_vec(),
-        signature: vec![],
-        outputs: vec![(value, thief.dest)],
+    let sign = |key: &zcash_recovery::p2pq::PqKeyPair, mut spend: Tx| -> Tx {
+        let sig = key.sign(&spend.sighash()).unwrap();
+        if let Tx::P2pqSpend { signature, .. } = &mut spend {
+            *signature = sig;
+        }
+        spend
     };
-    let sig = thief.key.sign(&spend.sighash()).unwrap();
-    if let Tx::P2pqSpend { signature, .. } = &mut spend {
-        *signature = sig;
-    }
-    let r = w.lab.mine_with(vec![], vec![spend.clone()]);
+    let next = Landing::new(&mut w.rng).dest;
+    let own = sign(
+        &w.carol_landing.key,
+        Tx::P2pqSpend {
+            input: op,
+            public_key: w.carol_landing.key.public.to_vec(),
+            signature: vec![],
+            outputs: vec![(value, next)],
+        },
+    );
+    // Before maturity even the holder's own key cannot spend it.
+    let r = w.lab.mine_with(vec![], vec![own.clone()]);
     rejected_with(r, "not matured");
-    w.lab.mine_empty(LAB_PARAMS.commit_depth);
-    let r = w.lab.mine_with(vec![], vec![spend]);
+    // After maturity another key cannot, and the holder's can.
+    w.lab.mine_empty(LAB_PARAMS.dispute_window);
+    let thief = Landing::new(&mut w.rng);
+    let stolen = sign(
+        &thief.key,
+        Tx::P2pqSpend {
+            input: op,
+            public_key: thief.key.public.to_vec(),
+            signature: vec![],
+            outputs: vec![(value, thief.dest)],
+        },
+    );
+    let r = w.lab.mine_with(vec![], vec![stolen]);
     rejected_with(r, "anchor does not match");
+    assert!(w.lab.mine_with(vec![], vec![own]).is_empty());
 }
 
-#[test]
-fn turnstile_bounds_claims_and_shows_the_open_problem() {
-    // A counterfeit Ironwood note, forged before the switch: its commitment is
-    // in the tree but no value entered the pool for it.
-    let mut w = World::before_switch(LAB_PARAMS);
-    let mallory = recovery_lab::wallet::IronwoodWallet::new(&mut w.rng);
-    let fake = mallory.receive(
-        &mut w.rng,
-        0,
-        false,
-        w.amounts.alice[0] + w.amounts.alice[1],
+/// A fresh chain whose Ironwood pool holds old (senior) and recent (junior)
+/// notes, and a counterfeit made before the switch: its commitment is in the
+/// tree but no value entered the pool for it. Real value: 15 + 9 + 6 = 30 ZEC.
+/// Claimed value: 45 ZEC.
+struct CounterfeitWorld {
+    lab: recovery_lab::chain::Lab,
+    rng: recovery_lab::rng::DetRng,
+    alice: (
+        recovery_lab::wallet::IronwoodWallet,
+        recovery_lab::wallet::HeldNote,
+    ),
+    carla: (
+        recovery_lab::wallet::IronwoodWallet,
+        recovery_lab::wallet::HeldNote,
+    ),
+    ben: (
+        recovery_lab::wallet::IronwoodWallet,
+        recovery_lab::wallet::HeldNote,
+    ),
+    mallory: (
+        recovery_lab::wallet::IronwoodWallet,
+        recovery_lab::wallet::HeldNote,
+    ),
+}
+
+fn counterfeit_world() -> CounterfeitWorld {
+    use recovery_lab::chain::{IronwoodOutput, Lab};
+    use recovery_lab::rng::DetRng;
+    use recovery_lab::wallet::IronwoodWallet;
+    use zcash_recovery::canary::generator_times;
+    use zcash_recovery::transparent::reduce_to_scalar_bytes;
+    let mut rng = DetRng::new("counterfeit world");
+    let x = reduce_to_scalar_bytes(&rng.bytes32());
+    let target = generator_times(CanaryCurve::Secp256k1, &x).unwrap();
+    let mut lab = Lab::new(LAB_PARAMS, vec![(CanaryCurve::Secp256k1, target)]);
+    let note = |rng: &mut DetRng, v: u64| {
+        let wallet = IronwoodWallet::new(rng);
+        let n = wallet.receive(rng, 0, false, v);
+        (wallet, n)
+    };
+    let alice = note(&mut rng, 15 * ZEC);
+    let carla = note(&mut rng, 9 * ZEC);
+    lab.mine_funding(
+        vec![],
+        vec![
+            IronwoodOutput {
+                cmx: alice.1.cmx,
+                value: 15 * ZEC,
+            },
+            IronwoodOutput {
+                cmx: carla.1.cmx,
+                value: 9 * ZEC,
+            },
+        ],
+    );
+    lab.mine_empty(LAB_PARAMS.senior_age + 10);
+    let ben = note(&mut rng, 6 * ZEC);
+    let mallory = note(&mut rng, 15 * ZEC);
+    lab.mine_funding(
+        vec![],
+        vec![IronwoodOutput {
+            cmx: ben.1.cmx,
+            value: 6 * ZEC,
+        }],
     );
     let counterfeit = Tx::Transfer {
         inputs: vec![],
         outputs: vec![],
-        ironwood_outputs: vec![recovery_lab::chain::IronwoodOutput {
-            cmx: fake.cmx,
+        ironwood_outputs: vec![IronwoodOutput {
+            cmx: mallory.1.cmx,
             value: 0,
         }],
         ironwood_spends: vec![],
         ironwood_value_out: 0,
         op_return: None,
     };
-    assert!(w.lab.mine_with(vec![], vec![counterfeit]).is_empty());
-    w.throw_canary();
+    assert!(lab.mine_with(vec![], vec![counterfeit]).is_empty());
+    let canary = Tx::Canary {
+        curve: CanaryCurve::Secp256k1,
+        x,
+        bounty_dest: [0; 32],
+    };
+    assert!(lab.mine_with(vec![], vec![canary]).is_empty());
+    lab.mine_empty(1);
+    CounterfeitWorld {
+        lab,
+        rng,
+        alice,
+        carla,
+        ben,
+        mallory,
+    }
+}
 
-    // Mallory claims first and takes the pool's whole remaining balance.
-    let anchor = Anchor::IronwoodSk(mallory.sk);
-    let dest = Landing::new(&mut w.rng).dest;
-    let (salt, pos) = commit_and_wait(&mut w, &anchor, dest);
-    let r = w.lab.mine_with(
-        vec![],
-        vec![claim(
-            anchor,
-            pos,
-            dest,
-            salt,
-            vec![ClaimItem::Ironwood(fake.opening.clone())],
-        )],
+fn claim_note(
+    cw: &mut CounterfeitWorld,
+    holder: &(
+        recovery_lab::wallet::IronwoodWallet,
+        recovery_lab::wallet::HeldNote,
+    ),
+) -> ([u8; 32], u64) {
+    let anchor = Anchor::IronwoodSk(holder.0.sk);
+    let dest = Landing::new(&mut cw.rng).dest;
+    let salt = cw.rng.bytes32();
+    let ctx = Tx::Commit {
+        commitments: vec![anchor.commitment(&dest, &salt, &Terms::NONE)],
+    };
+    let ctxid = ctx.txid();
+    assert!(cw.lab.mine_with(vec![], vec![ctx]).is_empty());
+    let (h, i) = cw.lab.find(&ctxid).unwrap();
+    cw.lab.mine_empty(LAB_PARAMS.commit_depth);
+    let pos = Position {
+        height: h,
+        tx: i,
+        item: 0,
+    };
+    let tx = claim(
+        anchor,
+        pos,
+        dest,
+        salt,
+        vec![ClaimItem::Ironwood(holder.1.opening.clone())],
     );
-    assert!(r.is_empty());
-    // Alice, an honest late claimer, is stopped by the turnstile. This is the
-    // open problem in DESIGN.md section 14, item 9: the turnstile caps total
-    // loss, but first come, first served decides who bears it.
-    let (tx, _, _) = alice_claim(&mut w);
-    let r = w.lab.mine_with(vec![], vec![tx]);
-    rejected_with(r, "exceed the pool's turnstile");
-    let s = w.lab.state();
-    assert!(s.claimed.1 <= s.turnstile.unwrap().1);
+    let Tx::Claim(c) = &tx else { unreachable!() };
+    let fee = c.fee(&LAB_PARAMS);
+    assert!(cw.lab.mine_with(vec![], vec![tx]).is_empty());
+    (dest, fee)
+}
+
+fn landed_in(lab: &recovery_lab::chain::Lab, d: [u8; 32]) -> u64 {
+    lab.state()
+        .utxos
+        .values()
+        .filter_map(|o| match o {
+            TxOut::P2pq { dest, value, .. } if *dest == d => Some(*value),
+            _ => None,
+        })
+        .sum()
+}
+
+fn settle_lab(lab: &mut recovery_lab::chain::Lab) {
+    lab.mine_empty(LAB_PARAMS.claim_window + LAB_PARAMS.commit_depth);
+}
+
+#[test]
+fn a_counterfeit_that_claims_first_no_longer_takes_an_older_holders_value() {
+    let mut cw = counterfeit_world();
+    let pool = cw.lab.state().ironwood_available.unwrap();
+    assert_eq!(pool, 30 * ZEC);
+    // Mallory claims first, then Ben, then the older holders.
+    let (mallory, ben, alice, carla) = (
+        cw.mallory.clone(),
+        cw.ben.clone(),
+        cw.alice.clone(),
+        cw.carla.clone(),
+    );
+    let (m_dest, m_fee) = claim_note(&mut cw, &mallory);
+    let (b_dest, b_fee) = claim_note(&mut cw, &ben);
+    let (a_dest, a_fee) = claim_note(&mut cw, &alice);
+    let (c_dest, c_fee) = claim_note(&mut cw, &carla);
+    settle_lab(&mut cw.lab);
+
+    // Under first come, first served, Mallory would take 15, Ben 6, Alice
+    // only the 9 left, and Carla nothing. Now the senior tier (Alice, Carla)
+    // is paid in full despite claiming last.
+    assert_eq!(landed_in(&cw.lab, a_dest), 15 * ZEC - a_fee);
+    assert_eq!(landed_in(&cw.lab, c_dest), 9 * ZEC - c_fee);
+    // The junior tier shares what is left, 6 ZEC, pro rata: Mallory gets
+    // 15 x 6/21 instead of 15, and Ben 6 x 6/21.
+    assert_eq!(landed_in(&cw.lab, m_dest) + m_fee, 15 * ZEC * 6 / 21);
+    assert_eq!(landed_in(&cw.lab, b_dest) + b_fee, 6 * ZEC * 6 / 21);
+    let s = cw.lab.state();
+    assert!(s.claimed.1 <= pool);
+    let report = s.settlements.iter().find(|r| r.senior.0 > 0).unwrap();
+    assert_eq!(report.senior, (24 * ZEC, 24 * ZEC));
+    assert_eq!(report.junior.0, 21 * ZEC);
+    assert!(report.junior.1 <= 6 * ZEC && report.junior.1 + 1 >= 6 * ZEC);
+}
+
+#[test]
+fn settlement_does_not_depend_on_claim_order() {
+    let run = |order: [usize; 4]| -> Vec<u64> {
+        let mut cw = counterfeit_world();
+        let holders = [
+            cw.alice.clone(),
+            cw.carla.clone(),
+            cw.ben.clone(),
+            cw.mallory.clone(),
+        ];
+        let mut dests = [[0u8; 32]; 4];
+        let mut fees = [0u64; 4];
+        for i in order {
+            let (d, f) = claim_note(&mut cw, &holders[i]);
+            dests[i] = d;
+            fees[i] = f;
+        }
+        settle_lab(&mut cw.lab);
+        (0..4)
+            .map(|i| landed_in(&cw.lab, dests[i]) + fees[i])
+            .collect()
+    };
+    assert_eq!(run([3, 2, 0, 1]), run([0, 1, 2, 3]));
+}
+
+#[test]
+fn a_claim_after_the_first_window_shares_only_what_is_left() {
+    // The residual the first claim window leaves: a holder who claims only
+    // after it shares what the window left. Here the window pays Carla, Ben
+    // and Mallory in full (30 ZEC of real value covers their 30 ZEC), and
+    // Alice, claiming late, finds nothing left.
+    let mut cw = counterfeit_world();
+    let (mallory, ben, alice, carla) = (
+        cw.mallory.clone(),
+        cw.ben.clone(),
+        cw.alice.clone(),
+        cw.carla.clone(),
+    );
+    claim_note(&mut cw, &mallory);
+    claim_note(&mut cw, &ben);
+    claim_note(&mut cw, &carla);
+    settle_lab(&mut cw.lab);
+    let (a_dest, _) = claim_note(&mut cw, &alice);
+    cw.lab
+        .mine_empty(LAB_PARAMS.settlement_epoch + LAB_PARAMS.commit_depth);
+    assert_eq!(landed_in(&cw.lab, a_dest), 0);
+    assert_eq!(cw.lab.state().ironwood_available, Some(0));
 }
 
 #[test]
@@ -714,6 +935,19 @@ fn claims_cannot_be_malleated_and_payment_terms_are_bound() {
         .lab
         .mine_with(vec![], vec![Tx::Claim(honest.clone())])
         .is_empty());
+    // A later claim under the same anchor for the other note, with a fresh
+    // commitment to another destination, is bound to the first destination.
+    let (salt2, pos2) = commit_and_wait(&mut w, &anchor, thief);
+    let late = claim(
+        anchor.clone(),
+        pos2,
+        thief,
+        salt2,
+        vec![ClaimItem::Ironwood(w.alice_notes[1].opening.clone())],
+    );
+    let r = w.lab.mine_with(vec![], vec![late]);
+    rejected_with(r, "earlier commitment fixes this anchor's destination");
+    settle(&mut w);
     let s = w.lab.state();
     let to = |d: [u8; 32]| -> u64 {
         s.utxos
@@ -729,17 +963,215 @@ fn claims_cannot_be_malleated_and_payment_terms_are_bound() {
         to(dest),
         w.amounts.alice[0] - 20_000 - honest.fee(&LAB_PARAMS)
     );
+}
 
-    // A later claim under the same anchor for the other note, with a fresh
-    // commitment to another destination, is bound to the first destination.
-    let (salt2, pos2) = commit_and_wait(&mut w, &anchor, thief);
-    let late = claim(
-        anchor,
-        pos2,
-        thief,
-        salt2,
-        vec![ClaimItem::Ironwood(w.alice_notes[1].opening.clone())],
+#[test]
+fn a_multisig_registers_with_its_own_signatures_and_a_single_cosigner_cannot_take_it() {
+    use recovery_lab::chain::{multisig_script, sign_multisig, OutPoint};
+    use zcash_recovery::hash::hash160;
+    use zcash_recovery::transparent::Script;
+    let mut w = World::before_switch(LAB_PARAMS);
+    let keys: Vec<TransparentKey> = (0..3).map(|_| TransparentKey::random(&mut w.rng)).collect();
+    let publics: Vec<[u8; 33]> = keys.iter().map(|k| k.public).collect();
+    let redeem = multisig_script(2, &publics);
+    let p2sh = Script::P2sh(hash160(&redeem));
+    let fund = w.lab.mine_funding(
+        vec![TxOut::Transparent {
+            value: 50 * ZEC,
+            script: p2sh.clone(),
+        }],
+        vec![],
     );
-    let r = w.lab.mine_with(vec![], vec![late]);
-    rejected_with(r, "earlier commitment fixes this anchor's destination");
+    let landing = Landing::new(&mut w.rng);
+    let salt = w.rng.bytes32();
+    let reg = Registration::Transparent(transparent_payload(&landing.dest, &salt));
+    let spend = |sigs: &[[u8; 32]]| {
+        let mut tx = Tx::MultisigTransfer {
+            prevout: OutPoint {
+                txid: fund,
+                index: 0,
+            },
+            redeem_script: redeem.clone(),
+            signatures: vec![],
+            outputs: vec![TxOut::Transparent {
+                value: 50 * ZEC,
+                script: p2sh.clone(),
+            }],
+            op_return: Some(reg.to_script()),
+        };
+        sign_multisig(&mut tx, sigs);
+        tx
+    };
+    // One cosigner alone cannot register.
+    let r = w.lab.mine_with(vec![], vec![spend(&[keys[0].secret])]);
+    rejected_with(r, "not enough valid multisig signatures");
+    // Two of three register, before the switch, with today's script rules.
+    let ok = spend(&[keys[0].secret, keys[2].secret]);
+    let reg_txid = ok.txid();
+    assert!(w.lab.mine_with(vec![], vec![ok]).is_empty());
+    let out = OutPoint {
+        txid: reg_txid,
+        index: 0,
+    };
+    w.throw_canary();
+
+    // A single cosigner knows the redeem script, but a multisig script is
+    // not a preimage anchor (and this one is revealed on chain anyway).
+    let thief = Landing::new(&mut w.rng).dest;
+    let pre = Anchor::TransparentPreimage(redeem.clone());
+    let (csalt, pos) = commit_and_wait(&mut w, &pre, thief);
+    let r = w.lab.mine_with(
+        vec![],
+        vec![claim(
+            pre,
+            pos,
+            thief,
+            csalt,
+            vec![ClaimItem::Transparent { outpoint: out }],
+        )],
+    );
+    assert_eq!(r.len(), 1);
+
+    // The registration recovers it for the multisig's chosen destination.
+    let tx = Tx::Claim(Claim {
+        anchor: ClaimAnchor::Registered {
+            registration: reg_txid,
+        },
+        dest: landing.dest,
+        salt,
+        terms: Terms::NONE,
+        items: vec![ClaimItem::Transparent { outpoint: out }],
+    });
+    let Tx::Claim(c) = &tx else { unreachable!() };
+    let fee = c.fee(&LAB_PARAMS);
+    assert!(w.lab.mine_with(vec![], vec![tx]).is_empty());
+    assert_eq!(landed(&w, landing.dest), 50 * ZEC - fee);
+}
+
+#[test]
+fn orchard_0x02_notes_recover_through_a_type_n_registration_that_their_sender_cannot_preempt() {
+    use recovery_lab::chain::IronwoodOutput;
+    use recovery_lab::wallet::IronwoodWallet;
+    use zcash_recovery::hash::{merkle_path, merkle_root};
+    use zcash_recovery::registry::note_leaf;
+    let mut w = World::before_switch(LAB_PARAMS);
+    // Alice holds two pre-NU6.3 Orchard notes (plaintext 0x02).
+    let alice = IronwoodWallet::new(&mut w.rng);
+    let kept = alice.receive_version(&mut w.rng, 0, false, 8 * ZEC, orchard::NoteVersion::V2);
+    let unregistered =
+        alice.receive_version(&mut w.rng, 1, false, 2 * ZEC, orchard::NoteVersion::V2);
+    let legacy = Tx::OrchardLegacy {
+        outputs: vec![
+            IronwoodOutput {
+                cmx: kept.cmx,
+                value: 8 * ZEC,
+            },
+            IronwoodOutput {
+                cmx: unregistered.cmx,
+                value: 2 * ZEC,
+            },
+        ],
+    };
+    assert!(w.lab.mine_with(vec![], vec![legacy]).is_empty());
+    let post = |w: &mut World, root: [u8; 32]| {
+        let tx = Tx::Transfer {
+            inputs: vec![],
+            outputs: vec![],
+            ironwood_outputs: vec![],
+            ironwood_spends: vec![],
+            ironwood_value_out: 0,
+            op_return: Some(Registration::Note(root).to_script()),
+        };
+        assert!(w.lab.mine_with(vec![], vec![tx]).is_empty());
+    };
+
+    // The sender knows the full opening and registers it first, for himself,
+    // under a key tag he can produce. He does not have Alice's key.
+    let bob_anchor = Anchor::IronwoodSk(w.rng.bytes32());
+    let bob = Landing::new(&mut w.rng).dest;
+    let bob_salt = w.rng.bytes32();
+    let bob_leaf = note_leaf(
+        0x02,
+        &kept.cmx,
+        &kept.opening.to_bytes(),
+        &kept.nf,
+        &bob_anchor.key_tag(),
+        &bob,
+        &bob_salt,
+    );
+    post(&mut w, merkle_root(&[bob_leaf]));
+
+    // Alice registers later, under her own key tag, in a root with other leaves.
+    let anchor = Anchor::IronwoodSk(alice.sk);
+    let dest = w.alice_landing.dest;
+    let leaf_salt = w.rng.bytes32();
+    let leaf = note_leaf(
+        0x02,
+        &kept.cmx,
+        &kept.opening.to_bytes(),
+        &kept.nf,
+        &anchor.key_tag(),
+        &dest,
+        &leaf_salt,
+    );
+    let leaves = vec![w.rng.bytes32(), leaf, w.rng.bytes32()];
+    let root = merkle_root(&leaves);
+    post(&mut w, root);
+    w.throw_canary();
+
+    let (salt, pos) = commit_and_wait(&mut w, &anchor, dest);
+    let item = |opening: IronwoodOpening| ClaimItem::OrchardRegistered {
+        opening,
+        leaf_salt,
+        path: merkle_path(&leaves, 1).unwrap(),
+        root,
+    };
+    // A changed opening is not the registered one.
+    let mut inflated = kept.opening.clone();
+    inflated.value += ZEC;
+    let r = w.lab.mine_with(
+        vec![],
+        vec![claim(anchor.clone(), pos, dest, salt, vec![item(inflated)])],
+    );
+    assert_eq!(r.len(), 1);
+    // The note that was never registered cannot be claimed.
+    let r = w.lab.mine_with(
+        vec![],
+        vec![claim(
+            anchor.clone(),
+            pos,
+            dest,
+            salt,
+            vec![item(unregistered.opening.clone())],
+        )],
+    );
+    rejected_with(r, "not in the registered root");
+    // Alice's registered note is recovered to her destination, despite the
+    // sender's earlier registration, which is keyed to another anchor.
+    let tx = claim(anchor, pos, dest, salt, vec![item(kept.opening.clone())]);
+    let Tx::Claim(c) = &tx else { unreachable!() };
+    let fee = c.fee(&LAB_PARAMS);
+    assert!(w.lab.mine_with(vec![], vec![tx]).is_empty());
+    settle(&mut w);
+    assert_eq!(landed(&w, dest), 8 * ZEC - fee);
+    // The sender cannot use his registration: it needs a key whose
+    // derivations produce Alice's address.
+    let (bsalt, bpos) = commit_and_wait(&mut w, &bob_anchor, bob);
+    let r = w.lab.mine_with(
+        vec![],
+        vec![claim(
+            bob_anchor,
+            bpos,
+            bob,
+            bsalt,
+            vec![ClaimItem::OrchardRegistered {
+                opening: kept.opening.clone(),
+                leaf_salt: bob_salt,
+                path: merkle_path(&[bob_leaf], 0).unwrap(),
+                root: merkle_root(&[bob_leaf]),
+            }],
+        )],
+    );
+    assert_eq!(r.len(), 1);
+    assert_eq!(landed(&w, bob), 0);
 }

@@ -611,6 +611,25 @@ by the multisig itself while that was still secure.
 
 See item 3 of [Claims](#claims-1).
 
+## The revealed script set
+
+Only outputs unspent at the switch can be claimed, so validators need to know
+"revealed or not" only for the addresses that hold such outputs. On
+2026-10-24 that was about 856,000 transparent addresses, against about 164
+million transparent outputs ever spent. Validators MAY compute the set once,
+at $\mathsf{RecoverySwitchHeight}$, by one pass over the chain: for each
+address with an unspent output, whether its public key or redeem script ever
+appeared in an input or output script. Stored as 20-byte hashes, the set is
+about 17 MB.
+
+## Why transparent claims need no settlement
+
+A transparent output's value is public and was real when it was created, so
+transparent claims can never add up to more than the transparent chain value
+pool. Shielded pools can hold counterfeit value made before the switch, and
+claims on them settle under a separate rule (a first claim window, then
+senior and junior tiers by note age, pro rata within each).
+
 ## Per outpoint landings
 
 A competing claim may supersede one outpoint of a claim and not another.
@@ -658,16 +677,15 @@ discrete logarithm, and publish test vectors in `vectors/recovery-vectors.json`.
 
 # Open issues
 
-1. Final values of the constants, including $\mathsf{StampTarget}$ and the
-   claim fee.
+1. Final values of the constants, including $\mathsf{StampTarget}$ (a
+   reference measurement: about 2^23.4 BLAKE2b evaluations for a 5 second stamp
+   on a current laptop core) and the claim fee.
 2. Whether PREIMAGE anchors should be enabled, given the risk of public keys
    leaking off chain.
 3. The ZIP 248 bundle registrations, value balance entries and signature
    digest contributions for the P2PQ, commitment, claim and canary bundles.
-4. How validators maintain the set of revealed scripts: a full index, or a
-   sorted Merkle set fixed at the switch height.
-5. Lockbox and funding stream recipients.
-6. Whether a finite claim period should end recovery, with unclaimed value
+4. Lockbox and funding stream recipients.
+5. Whether a finite claim period should end recovery, with unclaimed value
    sent to the Network Sustainability Mechanism.
 
 

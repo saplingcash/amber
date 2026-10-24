@@ -15,7 +15,7 @@ use recovery_methods::{IRONWOOD_ELF, IRONWOOD_ID, SEED_ELF, SEED_ID, TRANSPARENT
 use recovery_private_types::*;
 use risc0_zkvm::{default_prover, ExecutorEnv, ProverOpts, Receipt};
 use serde::{de::DeserializeOwned, Serialize};
-use zcash_recovery::hash::{hash160, merkle_path, merkle_root};
+use zcash_recovery::hash::{hash160, ironwood_leaf, merkle_path, merkle_root};
 use zcash_recovery::ironwood::check_opening;
 use zcash_recovery::transparent::{HdPath, HARDENED};
 use zcash_recovery::Anchor;
@@ -81,9 +81,10 @@ fn seed(rng: &mut DetRng) -> Report {
 fn ironwood(rng: &mut DetRng) -> Report {
     let w = IronwoodWallet::new(rng);
     let note = w.receive(rng, 4, false, 123_456_789);
-    // A rehashed tree of 1,024 commitments with the note at index 700.
+    // A rehashed tree of 1,024 leaves with the note at index 700, and the
+    // senior boundary at index 900, so the note is senior.
     let mut leaves: Vec<[u8; 32]> = (0..1024).map(|_| rng.bytes32()).collect();
-    leaves[700] = note.cmx;
+    leaves[700] = ironwood_leaf(&note.opening.rho, &note.cmx);
     let root = merkle_root(&leaves);
     let path = merkle_path(&leaves, 700).unwrap();
     let dest = rng.bytes32();
@@ -101,6 +102,7 @@ fn ironwood(rng: &mut DetRng) -> Report {
             rseed: o.rseed,
             index: path.index,
             siblings: path.siblings.clone(),
+            senior_boundary: 900,
             dest,
         },
     );
@@ -108,6 +110,7 @@ fn ironwood(rng: &mut DetRng) -> Report {
     assert_eq!(out.root, root);
     assert_eq!(out.nf, open.nf);
     assert_eq!(out.value, o.value);
+    assert!(out.senior && out.senior_boundary == 900);
     assert_eq!(out.key_tag, Anchor::IronwoodSk(w.sk).key_tag());
     r
 }

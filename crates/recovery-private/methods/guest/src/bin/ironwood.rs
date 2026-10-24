@@ -7,7 +7,7 @@ use orchard::keys::{Diversifier, FullViewingKey, Scope, SpendingKey};
 use orchard::note::{ExtractedNoteCommitment, RandomSeed, Rho};
 use orchard::value::NoteValue;
 use orchard::{Note, NoteVersion};
-use recovery_guests::{key_tag, merkle_root};
+use recovery_guests::{blake2b_256, key_tag, merkle_root, PERS_IRONWOOD_LEAF};
 use recovery_private_types::{IronwoodInput, IronwoodOutput};
 use risc0_zkvm::guest::env;
 
@@ -29,10 +29,13 @@ fn main() {
     .expect("valid note");
     let cmx = ExtractedNoteCommitment::from(note.commitment()).to_bytes();
     let nf = note.nullifier(&fvk).to_bytes();
+    let leaf = blake2b_256(PERS_IRONWOOD_LEAF, &[&input.rho, &cmx]);
     env::commit(&IronwoodOutput {
-        root: merkle_root(&cmx, input.index, &input.siblings),
+        root: merkle_root(&leaf, input.index, &input.siblings),
         nf,
         value: input.value,
+        senior_boundary: input.senior_boundary,
+        senior: input.index < input.senior_boundary,
         dest: input.dest,
         key_tag: key_tag(0x01, &input.sk),
     });

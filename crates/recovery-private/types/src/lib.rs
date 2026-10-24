@@ -77,6 +77,9 @@ pub struct IronwoodInput {
     pub index: u32,
     /// Sibling hashes, leaf level first.
     pub siblings: Vec<[u8; 32]>,
+    /// Leaf index of the first note created less than `senior_age` blocks
+    /// before the switch: notes below it are in the senior tier.
+    pub senior_boundary: u32,
     /// Post-quantum destination.
     pub dest: [u8; 32],
 }
@@ -90,6 +93,11 @@ pub struct IronwoodOutput {
     pub nf: [u8; 32],
     /// Value claimed.
     pub value: u64,
+    /// The senior tier boundary the proof was made against.
+    pub senior_boundary: u32,
+    /// Whether the note is in the senior tier (the only fact about its age
+    /// the proof reveals).
+    pub senior: bool,
     /// Post-quantum destination.
     pub dest: [u8; 32],
     /// Key tag of the sk anchor.

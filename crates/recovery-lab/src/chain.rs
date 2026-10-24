@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use zcash_recovery::anchor::{Anchor, AnchorClass, Terms};
 use zcash_recovery::canary::{check_canary, CanaryCurve};
-use zcash_recovery::hash::{blake2b_256, hash160};
-use zcash_recovery::ironwood::{check_opening, IronwoodOpening};
+use zcash_recovery::hash::{blake2b_256, hash160, merkle_root_from_path, MerklePath};
+use zcash_recovery::ironwood::{check_opening, check_opening_version, IronwoodOpening};
 use zcash_recovery::p2pq;
-use zcash_recovery::registry::{transparent_payload, Registration};
+use zcash_recovery::registry::{note_leaf, transparent_payload, Registration};
 use zcash_recovery::transparent::{check_hd, check_preimage, ExtendedPrivateKey, HdPath, Script};
 use zcash_recovery::Params;
 
@@ -107,6 +107,18 @@ pub enum ClaimItem {
         /// Its path below m/44'/133'.
         path: HdPath,
     },
+    /// A pre-NU6.3 Orchard note (plaintext version 0x02), whose opening was
+    /// fixed by a type N registration before the switch (with an Ironwood sk anchor).
+    OrchardRegistered {
+        /// The note opening.
+        opening: IronwoodOpening,
+        /// The registration leaf's salt.
+        leaf_salt: [u8; 32],
+        /// Merkle path from the leaf to the registered root.
+        path: MerklePath,
+        /// The registered root.
+        root: [u8; 32],
+    },
     /// A transparent output whose key or script never appeared on chain (preimage anchor),
     /// or that is covered by a registration (registered anchor).
     Transparent {
@@ -183,6 +195,24 @@ pub enum Tx {
         /// An optional OP_RETURN output script.
         op_return: Option<Vec<u8>>,
     },
+    /// A pre-switch spend of a P2SH multisig output (m of n ECDSA signatures).
+    MultisigTransfer {
+        /// The P2SH output spent.
+        prevout: OutPoint,
+        /// The redeem script: OP_m <pubkey>... OP_n OP_CHECKMULTISIG.
+        redeem_script: Vec<u8>,
+        /// Signatures, in the order of the public keys they match.
+        signatures: Vec<Vec<u8>>,
+        /// Transparent outputs.
+        outputs: Vec<TxOut>,
+        /// An optional OP_RETURN output script.
+        op_return: Option<Vec<u8>>,
+    },
+    /// Orchard pool outputs from before NU6.3 (plaintext version 0x02).
+    OrchardLegacy {
+        /// Orchard outputs (value moved into the Orchard pool).
+        outputs: Vec<IronwoodOutput>,
+    },
     /// Recovery commitments.
     Commit {
         /// The commitments.
@@ -229,6 +259,7 @@ impl Tx {
                 }
             }
             Tx::P2pqSpend { signature, .. } => signature.clear(),
+            Tx::MultisigTransfer { signatures, .. } => signatures.clear(),
             _ => {}
         }
         let bytes = serde_json::to_vec(&t).expect("serializable");
@@ -247,6 +278,9 @@ impl Tx {
             .iter()
             .map(|i| match i {
                 ClaimItem::Ironwood(_) => zcash_recovery::ironwood::OPENING_SIZE,
+                ClaimItem::OrchardRegistered { path, .. } => {
+                    zcash_recovery::ironwood::OPENING_SIZE + 32 + 32 + 4 + 32 * path.siblings.len()
+                }
                 ClaimItem::TransparentHd { .. } => 36 + 12,
                 ClaimItem::Transparent { .. } => 36,
             })
@@ -262,6 +296,8 @@ pub enum Coin {
     Transparent(OutPoint),
     /// An Ironwood note, by nullifier.
     Ironwood([u8; 32]),
+    /// A pre-NU6.3 Orchard note, by nullifier.
+    Orchard([u8; 32]),
 }
 
 /// A pending or final claim on one coin.
@@ -296,6 +332,9 @@ fn rule(r: &'static str) -> Reject {
     Reject::Rule(r)
 }
 
+/// A note commitment and the key tag of the anchor that claims it.
+pub type NoteKey = ([u8; 32], [u8; 32]);
+
 /// A registration recorded on chain.
 #[derive(Clone, Debug)]
 pub struct RegistrationRecord {
@@ -325,7 +364,7 @@ pub struct State {
     /// Public keys and scripts revealed on chain.
     pub revealed: HashSet<Vec<u8>>,
     /// Ironwood note commitments.
-    pub ironwood_cmx: HashSet<[u8; 32]>,
+    pub ironwood_cmx: HashMap<[u8; 32], Height>,
     /// Ironwood nullifiers spent before the switch.
     pub ironwood_nf: HashSet<[u8; 32]>,
     /// Transparent chain value pool balance.
@@ -350,6 +389,63 @@ pub struct State {
     pub canary_bounty: u64,
     /// Claim fees paid to miners.
     pub claim_fees: u64,
+    /// Shielded claims waiting for their settlement epoch.
+    pub shielded_pending: BTreeMap<Coin, PendingShielded>,
+    /// Shielded coins already settled.
+    pub shielded_settled: HashSet<Coin>,
+    /// Ironwood value still available for settlement (fixed at the switch).
+    pub ironwood_available: Option<u64>,
+    /// Orchard note commitments (0x02 notes) with their creation heights.
+    pub orchard_cmx: HashMap<[u8; 32], Height>,
+    /// Orchard pool balance.
+    pub pool_orchard: u64,
+    /// Orchard value still available for settlement.
+    pub orchard_available: Option<u64>,
+    /// Earliest position of each type N registration root.
+    pub note_roots: HashMap<[u8; 32], Position>,
+    /// Earliest registration opened per (note commitment, key tag): (position, destination).
+    pub note_destination: HashMap<NoteKey, (Position, [u8; 32])>,
+    /// One report per settled epoch.
+    pub settlements: Vec<SettlementReport>,
+}
+
+/// A shielded claim on one note, waiting for settlement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingShielded {
+    /// Value of the note.
+    pub value: u64,
+    /// Whether the note is in the senior tier (created at least
+    /// `senior_age` blocks before the switch).
+    pub senior: bool,
+    /// The note's pool: false for Ironwood, true for Orchard.
+    pub orchard: bool,
+    /// Destination.
+    pub dest: [u8; 32],
+    /// The claim's consensus fee, carried by its first note.
+    pub fee: u64,
+    /// The claim's payment terms, carried by its first note.
+    pub terms: Terms,
+    /// Settlement epoch.
+    pub epoch: u32,
+    /// Anchor class and position, for supersession before settlement.
+    pub class: AnchorClass,
+    /// Position of the commitment.
+    pub position: Position,
+}
+
+/// What one settlement epoch paid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettlementReport {
+    /// Epoch number (0 is the first claim window).
+    pub epoch: u32,
+    /// The pool: false for Ironwood, true for Orchard.
+    pub orchard: bool,
+    /// Height at which it settled.
+    pub height: Height,
+    /// Value claimed in the senior tier, and paid.
+    pub senior: (u64, u64),
+    /// Value claimed in the junior tier, and paid.
+    pub junior: (u64, u64),
 }
 
 impl State {
@@ -362,7 +458,7 @@ impl State {
             utxos: BTreeMap::new(),
             voided: HashSet::new(),
             revealed: HashSet::new(),
-            ironwood_cmx: HashSet::new(),
+            ironwood_cmx: HashMap::new(),
             ironwood_nf: HashSet::new(),
             pool_transparent: 0,
             pool_ironwood: 0,
@@ -375,6 +471,15 @@ impl State {
             claims: HashMap::new(),
             canary_bounty: 0,
             claim_fees: 0,
+            shielded_pending: BTreeMap::new(),
+            shielded_settled: HashSet::new(),
+            ironwood_available: None,
+            orchard_cmx: HashMap::new(),
+            pool_orchard: 0,
+            orchard_available: None,
+            note_roots: HashMap::new(),
+            note_destination: HashMap::new(),
+            settlements: Vec::new(),
         }
     }
 
@@ -425,7 +530,7 @@ impl State {
                     return Err(rule("Ironwood outputs are disabled after the switch"));
                 }
                 for o in ironwood {
-                    self.ironwood_cmx.insert(o.cmx);
+                    self.ironwood_cmx.entry(o.cmx).or_insert(h);
                     self.pool_ironwood += o.value;
                 }
                 Ok(())
@@ -502,33 +607,86 @@ impl State {
                     );
                 }
                 for o in ironwood_outputs {
-                    self.ironwood_cmx.insert(o.cmx);
+                    self.ironwood_cmx.entry(o.cmx).or_insert(h);
                 }
-                if let Some(script) = op_return {
-                    if let Some(reg) = Registration::from_script(script) {
-                        if let Registration::Transparent(_) = reg {
-                            if spent_addresses.is_empty() {
-                                return Err(rule(
-                                    "a type T registration must spend a transparent input",
-                                ));
-                            }
-                            for a in &spent_addresses {
-                                self.first_registration.entry(a.clone()).or_insert(txid);
-                            }
+                self.record_registration(op_return.as_deref(), txid, h, tx_index, spent_addresses)?;
+                Ok(())
+            }
+            Tx::MultisigTransfer {
+                prevout,
+                redeem_script,
+                signatures,
+                outputs,
+                op_return,
+            } => {
+                if switched {
+                    return Err(rule("elliptic curve spends are disabled after the switch"));
+                }
+                let prev = self
+                    .utxos
+                    .get(prevout)
+                    .ok_or(rule("missing or spent input"))?
+                    .clone();
+                let TxOut::Transparent { value, script } = prev else {
+                    return Err(rule("not a transparent output"));
+                };
+                if script != Script::P2sh(hash160(redeem_script)) {
+                    return Err(rule("redeem script does not match the output"));
+                }
+                let (m, keys) =
+                    parse_multisig(redeem_script).ok_or(rule("not a multisig redeem script"))?;
+                // CHECKMULTISIG semantics: signatures match keys in order.
+                let sighash = tx.sighash();
+                let mut k = 0usize;
+                let mut matched = 0usize;
+                for sig in signatures {
+                    let sig = Signature::from_slice(sig).map_err(|_| rule("bad signature"))?;
+                    while k < keys.len() {
+                        let vk = VerifyingKey::from_sec1_bytes(&keys[k])
+                            .map_err(|_| rule("bad public key"))?;
+                        k += 1;
+                        if vk.verify(&sighash, &sig).is_ok() {
+                            matched += 1;
+                            break;
                         }
-                        self.registrations.insert(
-                            txid,
-                            RegistrationRecord {
-                                position: Position {
-                                    height: h,
-                                    tx: tx_index,
-                                    item: 0,
-                                },
-                                registration: reg,
-                                addresses: spent_addresses,
-                            },
-                        );
                     }
+                }
+                if matched < m || signatures.len() < m {
+                    return Err(rule("not enough valid multisig signatures"));
+                }
+                let out: u64 = outputs.iter().map(TxOut::value).sum();
+                if out > value {
+                    return Err(rule("transfer creates value"));
+                }
+                self.utxos.remove(prevout);
+                self.pool_transparent -= value;
+                self.revealed.insert(redeem_script.clone());
+                for key in &keys {
+                    self.revealed.insert(key.clone());
+                }
+                for (i, o) in outputs.iter().enumerate() {
+                    if let TxOut::P2pq { .. } = o {
+                        return Err(rule("P2PQ outputs are not enabled before the switch"));
+                    }
+                    self.pool_transparent += o.value();
+                    self.utxos.insert(
+                        OutPoint {
+                            txid,
+                            index: i as u32,
+                        },
+                        o.clone(),
+                    );
+                }
+                self.record_registration(op_return.as_deref(), txid, h, tx_index, vec![script])?;
+                Ok(())
+            }
+            Tx::OrchardLegacy { outputs } => {
+                if switched {
+                    return Err(rule("Orchard outputs are disabled after the switch"));
+                }
+                for o in outputs {
+                    self.orchard_cmx.entry(o.cmx).or_insert(h);
+                    self.pool_orchard += o.value;
                 }
                 Ok(())
             }
@@ -695,6 +853,7 @@ impl State {
 
         // Check every item and collect (coin, value, pool).
         let mut coins: Vec<(Coin, u64, bool)> = Vec::new();
+        let mut shielded_meta: Vec<Height> = Vec::new();
         for item in &claim.items {
             match (&claim.anchor, item) {
                 (
@@ -705,13 +864,68 @@ impl State {
                     ClaimItem::Ironwood(opening),
                 ) => {
                     let n = check_opening(sk, opening)?;
-                    if !self.ironwood_cmx.contains(&n.cmx) {
+                    if !self.ironwood_cmx.contains_key(&n.cmx) {
                         return Err(rule("note commitment not in the Ironwood tree"));
                     }
                     if self.ironwood_nf.contains(&n.nf) {
                         return Err(rule("note was spent before the switch"));
                     }
                     coins.push((Coin::Ironwood(n.nf), n.value, true));
+                    shielded_meta.push(self.ironwood_cmx[&n.cmx]);
+                }
+                (
+                    ClaimAnchor::Open {
+                        anchor: anchor @ Anchor::IronwoodSk(sk),
+                        ..
+                    },
+                    ClaimItem::OrchardRegistered {
+                        opening,
+                        leaf_salt,
+                        path,
+                        root,
+                    },
+                ) => {
+                    let n = check_opening_version(sk, opening, orchard::NoteVersion::V2)?;
+                    if !self.orchard_cmx.contains_key(&n.cmx) {
+                        return Err(rule("note commitment not in the Orchard tree"));
+                    }
+                    if self.ironwood_nf.contains(&n.nf) {
+                        return Err(rule("note was spent before the switch"));
+                    }
+                    let tag = anchor.key_tag();
+                    let leaf = note_leaf(
+                        0x02,
+                        &n.cmx,
+                        &opening.to_bytes(),
+                        &n.nf,
+                        &tag,
+                        &claim.dest,
+                        leaf_salt,
+                    );
+                    if merkle_root_from_path(&leaf, path) != *root {
+                        return Err(rule("opening is not in the registered root"));
+                    }
+                    let reg_pos = *self
+                        .note_roots
+                        .get(root)
+                        .ok_or(rule("root was never registered"))?;
+                    if reg_pos.height >= switch {
+                        return Err(rule("registration made after the switch"));
+                    }
+                    match self.note_destination.get(&(n.cmx, tag)) {
+                        Some((p, d)) if *p < reg_pos && *d != claim.dest => {
+                            return Err(rule(
+                                "an earlier registration fixes this note's destination",
+                            ));
+                        }
+                        Some((p, _)) if *p <= reg_pos => {}
+                        _ => {
+                            self.note_destination
+                                .insert((n.cmx, tag), (reg_pos, claim.dest));
+                        }
+                    }
+                    coins.push((Coin::Orchard(n.nf), n.value, true));
+                    shielded_meta.push(self.orchard_cmx[&n.cmx]);
                 }
                 (
                     ClaimAnchor::Open {
@@ -755,6 +969,10 @@ impl State {
                 }
                 _ => return Err(rule("claim item does not fit the anchor type")),
             }
+        }
+
+        if !shielded_meta.is_empty() {
+            return self.queue_shielded(claim, class, position, &coins, &shielded_meta, h);
         }
 
         // Resolution against existing claims, per coin.
@@ -874,6 +1092,195 @@ impl State {
         Ok(())
     }
 
+    /// Records a registration carried by a transaction's OP_RETURN output.
+    fn record_registration(
+        &mut self,
+        op_return: Option<&[u8]>,
+        txid: [u8; 32],
+        h: Height,
+        tx_index: u32,
+        spent_addresses: Vec<Script>,
+    ) -> Result<(), Reject> {
+        let Some(script) = op_return else {
+            return Ok(());
+        };
+        let Some(reg) = Registration::from_script(script) else {
+            return Ok(());
+        };
+        if let Registration::Note(root) = reg {
+            self.note_roots.entry(root).or_insert(Position {
+                height: h,
+                tx: tx_index,
+                item: 0,
+            });
+        }
+        if let Registration::Transparent(_) = reg {
+            if spent_addresses.is_empty() {
+                return Err(rule("a type T registration must spend a transparent input"));
+            }
+            for a in &spent_addresses {
+                self.first_registration.entry(a.clone()).or_insert(txid);
+            }
+        }
+        self.registrations.insert(
+            txid,
+            RegistrationRecord {
+                position: Position {
+                    height: h,
+                    tx: tx_index,
+                    item: 0,
+                },
+                registration: reg,
+                addresses: spent_addresses,
+            },
+        );
+        Ok(())
+    }
+
+    /// Queues a shielded claim for settlement. Shielded pools can hold
+    /// counterfeit value made before the switch, which no check can tell
+    /// from honest value, so claims are not paid in arrival order. They are
+    /// settled per epoch: senior notes first, pro rata within each tier
+    /// (DESIGN.md section 5.7).
+    fn queue_shielded(
+        &mut self,
+        claim: &Claim,
+        class: AnchorClass,
+        position: Position,
+        coins: &[(Coin, u64, bool)],
+        created: &[Height],
+        h: Height,
+    ) -> Result<(), Reject> {
+        let switch = self.switch_height.expect("switched");
+        for (coin, _, _) in coins {
+            if self.shielded_settled.contains(coin) {
+                return Err(rule("coin already claimed and final"));
+            }
+            if let Some(p) = self.shielded_pending.get(coin) {
+                let stronger = class > p.class || (class == p.class && position < p.position);
+                if !stronger {
+                    return Err(rule("an equal or stronger claim exists for this coin"));
+                }
+            }
+        }
+        let fee = claim.fee(&self.params);
+        if fee + claim.terms.pay_amount > coins[0].1 {
+            return Err(rule("first coin does not cover the fee and payment"));
+        }
+        // A claim settles in the epoch in which it has passed the commitment
+        // depth, so a holder's earlier commitment can still supersede it.
+        let ready = h + self.params.commit_depth;
+        let epoch = self.params.settlement_epoch_of(ready - switch);
+        let senior_before = switch.saturating_sub(self.params.senior_age);
+        for (i, ((coin, value, _), made)) in coins.iter().zip(created).enumerate() {
+            self.shielded_pending.insert(
+                *coin,
+                PendingShielded {
+                    value: *value,
+                    senior: *made < senior_before,
+                    orchard: matches!(coin, Coin::Orchard(_)),
+                    dest: claim.dest,
+                    fee: if i == 0 { fee } else { 0 },
+                    terms: if i == 0 { claim.terms } else { Terms::NONE },
+                    epoch,
+                    class,
+                    position,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Settles every shielded claim of `epoch` at height `h`: the senior tier
+    /// first, then the junior tier, each paid in full if the pool's remaining
+    /// value covers it, and pro rata otherwise.
+    fn settle(&mut self, epoch: u32, h: Height) {
+        for orchard in [false, true] {
+            self.settle_pool(epoch, h, orchard);
+        }
+    }
+
+    fn settle_pool(&mut self, epoch: u32, h: Height, orchard: bool) {
+        let mut available = if orchard {
+            self.orchard_available.expect("fixed at the switch")
+        } else {
+            self.ironwood_available.expect("fixed at the switch")
+        };
+        let due: Vec<(Coin, PendingShielded)> = self
+            .shielded_pending
+            .iter()
+            .filter(|(_, p)| p.epoch == epoch && p.orchard == orchard)
+            .map(|(c, p)| (*c, p.clone()))
+            .collect();
+        let mut report = SettlementReport {
+            epoch,
+            height: h,
+            orchard,
+            senior: (0, 0),
+            junior: (0, 0),
+        };
+        for senior in [true, false] {
+            let tier: Vec<&(Coin, PendingShielded)> =
+                due.iter().filter(|(_, p)| p.senior == senior).collect();
+            let total: u64 = tier.iter().map(|(_, p)| p.value).sum();
+            let mut paid_tier = 0u64;
+            for (coin, p) in &tier {
+                let payout = if total <= available {
+                    p.value
+                } else {
+                    ((p.value as u128 * available as u128) / total as u128) as u64
+                };
+                paid_tier += payout;
+                let fee = p.fee.min(payout);
+                let pay = p.terms.pay_amount.min(payout - fee);
+                let nf = match coin {
+                    Coin::Ironwood(nf) | Coin::Orchard(nf) => *nf,
+                    Coin::Transparent(_) => unreachable!("shielded only"),
+                };
+                let txid = blake2b_256(
+                    b"ZcashRecovLabStl",
+                    &[&epoch.to_le_bytes(), &[orchard as u8], &nf],
+                );
+                self.utxos.insert(
+                    OutPoint { txid, index: 0 },
+                    TxOut::P2pq {
+                        value: payout - fee - pay,
+                        dest: p.dest,
+                        matures_at: h,
+                    },
+                );
+                if pay > 0 {
+                    self.utxos.insert(
+                        OutPoint { txid, index: 1 },
+                        TxOut::P2pq {
+                            value: pay,
+                            dest: p.terms.pay_dest,
+                            matures_at: h,
+                        },
+                    );
+                }
+                self.claim_fees += fee;
+                self.claimed.1 += payout;
+                self.shielded_settled.insert(*coin);
+                self.shielded_pending.remove(coin);
+            }
+            available -= paid_tier;
+            if senior {
+                report.senior = (total, paid_tier);
+            } else {
+                report.junior = (total, paid_tier);
+            }
+        }
+        if orchard {
+            self.orchard_available = Some(available);
+        } else {
+            self.ironwood_available = Some(available);
+        }
+        if report.senior.0 + report.junior.0 > 0 {
+            self.settlements.push(report);
+        }
+    }
+
     /// A transparent coin that was unspent at the switch. After the switch no
     /// transparent output can be spent, so claimed originals stay in the
     /// unspent set, frozen, and competing claims can still check them.
@@ -947,6 +1354,21 @@ impl Lab {
         s.height += 1;
         if s.switch_height == Some(s.height) && s.turnstile.is_none() {
             s.turnstile = Some((s.pool_transparent, s.pool_ironwood));
+            s.ironwood_available = Some(s.pool_ironwood);
+            s.orchard_available = Some(s.pool_orchard);
+        }
+        // Shielded claims settle at the first block after each epoch.
+        if let Some(switch) = s.switch_height {
+            let since = s.height.saturating_sub(switch);
+            if s.height > switch && since >= s.params.claim_window {
+                let past = since - s.params.claim_window;
+                if past.is_multiple_of(s.params.settlement_epoch) {
+                    let epoch = past / s.params.settlement_epoch;
+                    debug_assert_eq!(s.params.settlement_offset(epoch), since);
+                    let h = s.height;
+                    s.settle(epoch, h);
+                }
+            }
         }
         s
     }
@@ -1068,6 +1490,59 @@ pub fn sign_transfer(tx: &mut Tx, keys: &[[u8; 32]]) {
             let sk = SigningKey::from_bytes(key.into()).expect("valid key");
             let sig: Signature = sk.sign(&sighash);
             input.signature = sig.to_bytes().to_vec();
+        }
+    }
+}
+
+/// Parses `OP_m <33-byte key>... OP_n OP_CHECKMULTISIG`, returning m and the keys.
+pub fn parse_multisig(script: &[u8]) -> Option<(usize, Vec<Vec<u8>>)> {
+    let op_n = |b: u8| {
+        if (0x51..=0x60).contains(&b) {
+            Some((b - 0x50) as usize)
+        } else {
+            None
+        }
+    };
+    let m = op_n(*script.first()?)?;
+    let mut keys = vec![];
+    let mut i = 1;
+    while i < script.len() && script[i] == 0x21 {
+        keys.push(script.get(i + 1..i + 34)?.to_vec());
+        i += 34;
+    }
+    let n = op_n(*script.get(i)?)?;
+    if script.get(i + 1) != Some(&0xae)
+        || i + 2 != script.len()
+        || n != keys.len()
+        || m == 0
+        || m > n
+    {
+        return None;
+    }
+    Some((m, keys))
+}
+
+/// A multisig redeem script for m of the given compressed public keys.
+pub fn multisig_script(m: usize, keys: &[[u8; 33]]) -> Vec<u8> {
+    let mut s = vec![0x50 + m as u8];
+    for k in keys {
+        s.push(0x21);
+        s.extend_from_slice(k);
+    }
+    s.push(0x50 + keys.len() as u8);
+    s.push(0xae);
+    s
+}
+
+/// Signs a multisig transfer with the given private keys (in key order).
+pub fn sign_multisig(tx: &mut Tx, keys: &[[u8; 32]]) {
+    let sighash = tx.sighash();
+    if let Tx::MultisigTransfer { signatures, .. } = tx {
+        signatures.clear();
+        for key in keys {
+            let sk = SigningKey::from_bytes(key.into()).expect("valid key");
+            let sig: Signature = sk.sign(&sighash);
+            signatures.push(sig.to_bytes().to_vec());
         }
     }
 }

@@ -164,6 +164,42 @@ Once an anchor's earliest valid commitment is used in a claim, every later claim
 2. Claims pay a fee fixed by consensus, per coin and per byte (proposed: 5,000 zatoshis per coin plus 1 zatoshi per byte), out of the claimed value. If a claim is superseded, the fee it paid has already gone to its miner and cannot be voided, so later claims on the same coin receive the coin's value minus fees already paid on it. A weak claim therefore costs the coin one claim fee. That is the whole of what griefing with valid weak claims can cost a holder.
 3. Per block caps on claim bundles bound validation work, like ZIP 218's action limits (section 11).
 
+### 5.7 Settlement of shielded claims
+
+A shielded pool can hold counterfeit value made before the switch: an adversary that broke discrete logarithms while the old protocols were still enabled can forge proofs and create notes that no value backs. Such notes have valid openings, and no check can tell them from honest notes. ZIP 2005 puts it plainly: "if a balance violation occurred in any pool before its protocol was switched off, it would not necessarily be detected." Formal verification and replay find implementation and specification bugs, but not a broken assumption. Only two things about a note are observable after the fact: its age (its position in the note commitment tree) and the pool's total (the turnstile balance).
+
+If claims were paid in arrival order, a counterfeiter could claim first and leave honest holders who claim later with nothing. The rule here removes that race and shrinks the loss as far as the observable data allows:
+
+1. **A first claim window.** Shielded claims made during the first `claim_window` blocks after the switch (proposed: 518,400 blocks, 180 days) are not paid on arrival. They all settle together at the end of the window. Claiming early gains nothing.
+2. **Two tiers by note age.** At settlement, a note is senior if it was created at least `senior_age` blocks before the switch (proposed: 1,261,440 blocks, one year), and junior otherwise.
+3. **Senior first, pro rata within a tier.** The pool's value at the switch pays the senior tier first. If it covers the tier, every senior claim is paid in full; if not, each is paid the same fraction. Whatever is left then pays the junior tier the same way.
+4. **Later epochs.** Claims made after the first window settle in later epochs (proposed: every 103,680 blocks), under the same tiers, from whatever the window left.
+5. **Fees and payments** come out of each claim's payout at settlement.
+
+What this achieves, against an adversary that counterfeited before the switch:
+
+1. Claim order no longer matters inside the window. The lab checks that settlement is identical whatever the order of claims.
+2. Holders of notes older than the attack lose nothing, as long as the pool covers the senior tier. A counterfeit can only be senior if the adversary had broken discrete logarithms more than `senior_age` before the switch.
+3. Any loss falls on the junior tier, and is shared pro rata, so the counterfeiter takes the same fraction as the honest junior holders, not everything.
+4. The remaining exposure is stated in section 14: a holder who claims only after the first window shares only what it left.
+
+Why not the alternatives:
+
+| Option | Why not chosen |
+|---|---|
+| First come, first served | a counterfeiter that claims first takes value from honest late claimers |
+| One pool wide pro rata | everyone loses the counterfeit fraction, including long time savers who are certainly honest |
+| Strict seniority by age, many tiers | a counterfeit made early in the attack outranks every honest note created after it |
+| A recovery reserve held back for late claims | does not reduce what the counterfeiter takes |
+| Ordering by anchor strength | counterfeit notes have secret anchors too (the counterfeiter holds their keys) |
+| Ironwood's supply checks | they bound the pool total and catch bugs on replay; a discrete log break is undetectable by design |
+
+Two tiers keep the rule simple and explainable: long held savings are protected, recent value shares the risk. `senior_age` is a policy parameter. Shorter protects more holders against a late attack but less against an early one.
+
+Transparent claims need none of this. A transparent output's value is public and was real when it was created, so transparent claims can never exceed the transparent pool.
+
+For the private tier, the proof reveals one bit about the note: whether it is senior. It proves the note's position in the rehashed tree is below the boundary index at `switch - senior_age`.
+
 ## 6. Anchor checks
 
 All checks use only hashes and deterministic recomputation. Group operations appear only as functions the validator computes from revealed inputs. Their security never relies on a discrete logarithm being hard.
@@ -180,7 +216,7 @@ Checks, following the ZIP 2005 Recovery Statement in the open:
 4. `psi = H^psi_rseed(rho)`; `rcm = H^rcm_rseed(0x03, noterepr)`; `cm = NoteCommit_rcm(noterepr)`.
 5. `Extract(cm)` is a commitment in the Ironwood note commitment tree before the switch. Validators keep an index of Ironwood commitments, so no Merkle path is needed in the open tier.
 6. `nf = DeriveNullifier_nk(rho, psi, cm)` is not in the Ironwood nullifier set and has not been claimed.
-7. Turnstile: the total value claimed from Ironwood stays at or below the Ironwood pool balance at the switch.
+7. Settlement: the claim is queued and paid at settlement (section 5.7), never more in total than the Ironwood pool balance at the switch.
 
 Why a discrete logarithm adversary cannot steal: producing an sk whose BLAKE2b derivations give the victim's (ak, nk, rivk) means inverting PRF^expand (ZIP 2005, "Security argument for key binding"). Why it cannot inflate: rcm hashes every note field, so no second opening of cm exists that the adversary can find (ZIP 2005, "Informal security argument for binding of note commitments").
 
@@ -224,7 +260,9 @@ Checks:
 4. Check that the leaf `BLAKE2b-256("ZcashRecov_RegNt", pool || cm || opening || nf || keytag || dest || salt)` is in a registration root posted before the switch, where `keytag = BLAKE2b-256("ZcashRecov_KeyTg", anchor)` for the anchor revealed in step 1. The sender of a note also knows its opening, so without the key tag a sender could register a recipient's note first. With it, a registration counts only for the key that made it.
 5. Turnstile for the pool.
 
-The registration is what restores binding. The same idea, a commitment to note internals made well before a quantum computer exists, paired with a proof of the seed, was raised for deprecated pools by Dev Ojha (forum topic 55223, post 14, 2026-04-06). Before the break nobody can compute a second opening of cm, so a registration made then fixes the true opening, nf included. A registration made after the adversary broke discrete logarithms could fix a false, larger opening for the adversary's own note. That residual inflation is bounded by the pool's turnstile, and it only exists for the 0x02 Orchard and Sapling pools, which hold 822K ZEC between them and are shrinking. Migrating to Ironwood removes it. Wallets already prompt for that migration (ZIP 318).
+The registration is what restores binding. The same idea, a commitment to note internals made well before a quantum computer exists, paired with a proof of the seed, was raised for deprecated pools by Dev Ojha (forum topic 55223, post 14, 2026-04-06). Before the break nobody can compute a second opening of cm, so a registration made then fixes the true opening, nf included. A registration made after the adversary broke discrete logarithms could fix a false, larger opening for the adversary's own note. That residual inflation is bounded by the pool's turnstile, and it only exists for the 0x02 Orchard and Sapling pools, which hold 822K ZEC between them and are shrinking. Migrating to Ironwood removes it. Wallets already prompt for that migration (ZIP 318). Claims on these pools also settle under section 5.7, per pool.
+
+The lab demonstrates the type N path for 0x02 Orchard notes. A registration made before the switch recovers the note. A changed opening and an unregistered note are both rejected. The note's sender, who also knows the opening and registers it first under his own key tag, cannot pre-empt the holder or claim it himself.
 
 ### 6.7 Sprout (under review)
 
@@ -293,13 +331,14 @@ The canary is a tripwire, not a guarantee. A careful adversary would not reveal 
 | Double recovery | nf checked against the nullifier set and claims | Outpoints marked claimed | Same | nf or outpoint marked claimed |
 | Front running a reveal | Commitment precedes the reveal by 1,440 blocks; same anchor, same destination | Same | Same | The registration fixes the destination |
 | Malleating a claim (fee, destination, payment) | Destination and terms fixed by the commitment, fee fixed by consensus | Same | Same | Destination fixed by the registration, fee by consensus |
+| Counterfeit made before the switch, claimed first | Settlement (5.7): no race inside the first window; senior notes paid first; pro rata within a tier | not applicable (public values) | not applicable | Settlement per pool for 0x02 Orchard and Sapling |
 | Reorg erases a commitment | Depth above the 600 block rollback limit | Same | Same | Registrations predate the switch |
 | Censorship | Delays only. Claims stay valid; the dispute window resets only for valid competing claims | Same | Same | Same |
 | Competing claim spam | Invalid claims are rejected in the mempool; a valid competing claim needs a stronger or earlier anchor | Same | Same | Same |
 
 What the design does not protect:
 
-1. Funds stolen, or value counterfeited, before the switch. The switch must come first.
+1. Funds stolen before the switch. Value counterfeited before the switch can still take a pro rata share of its own tier (5.7), and a holder who claims only after the first window shares what it left. The switch must come first.
 2. Non HD transparent keys that were revealed on chain and never registered. With discrete logarithms nobody can tell the holder from an adversary. Those holders must register or move funds before the switch.
 3. Privacy of past transactions against an adversary that knows the receiving address.
 
@@ -342,17 +381,34 @@ Per block caps, set from the first lab measurements (docs/RESULTS.md): an Ironwo
 
 ## 14. Open questions
 
-1. Parameters: commitment depth, dispute window, per block caps, the fee free stamp target.
-2. Whether open recovery should be allowed for Ironwood at all, given that it reveals the account's notes, or only as a fallback until the private tier exists.
-3. Whether class P (never seen keys) should be enabled, given the off chain leak risk, or only through registrations and HD anchors.
-4. The Sprout question in 6.7.
-5. Whether type N registrations are worth their complexity, given that migrating to Ironwood is simpler for 0x02 and Sapling holders.
-6. Canary point generation details, and whether the bounty pool needs a cap.
-7. Post switch fee policy for claims made by holders with no other funds.
-8. Lockbox and funding stream keys.
-9. Claims beyond a turnstile. If value was counterfeited in a pool before the switch, valid claims for that pool could add up to more than its balance. First come, first served would let a counterfeiter who claims early take value from honest holders who claim late. The alternative is a claim period followed by pro rata settlement. That is fairer, but it delays everyone. This matters most for Ironwood, which holds most shielded value.
-10. A finite claim period. An early draft of ZIP 2005 (Hopwood and Grigg, April 2025) planned a single dark consensus flag for the switch, a three year recovery window for Orchard after it, and the remaining value sent to the Network Sustainability Mechanism. A claim period of that kind would bound how long validators keep recovery state, and would return lost coins to issuance. Its length is a community decision. Unclaimed value should go only to the Network Sustainability Mechanism. Nobody should be able to read the design as the network, or any party, benefiting from coins that holders failed to claim.
-11. The revealed script index needed for class P. Validators must know every public key and script revealed before the switch. That is a large index; a sorted Merkle set built at the switch height would bound it.
+Settled by measurement, implementation or tests (details in RESULTS.md):
+
+1. Parameters: a commitment depth of 1,440 blocks; a dispute window of 103,680 blocks; per block caps of 200 Ironwood notes, 2,000 transparent outputs and 500 KB; a claim fee of 5,000 zatoshis per coin plus 1 per byte; the stamp target from the measured BLAKE2b rate.
+2. Class P is enabled. A leaked key gives only a weak claim, which an HD anchor overrides within the window.
+3. Type N registrations are kept as an option. They are implemented and tested for 0x02 Orchard, including a sender who registers the note first.
+4. Canary points: secp256k1 by RFC 9380 SSWU, and Pallas and Vesta by the existing hash to curve.
+5. The revealed script set: only outputs unspent at the switch are claimable, so validators need a revealed bit only for addresses holding such outputs. That was about 856,000 addresses on 2026-10-24, about 17 MB as 20-byte hashes, computed once at the switch.
+6. The rehashed Ironwood tree uses (rho, cmx) leaves, as ZIP 2005 suggests.
+7. Counterfeit value made before the switch: settlement (section 5.7).
+
+For review by protocol cryptographers:
+
+1. Whether ZIP 2005's security arguments carry over unchanged when the witness is revealed in the open (sections 6.1 and 6.2).
+2. Whether type N registrations restore binding for 0x02 Orchard and Sapling notes made before any break (section 6.6), and the Sapling coin type anchor.
+3. The Sprout question in 6.7.
+4. The HD theft argument in the ZIP draft's security analysis.
+5. The private tier statements (section 7), and whether open recovery should be allowed for Ironwood or kept as a fallback.
+6. The shape of the settlement rule (section 5.7), and whether any observable could separate counterfeit from honest notes.
+7. Canary suites for Jubjub and BLS12-381.
+
+For the community:
+
+1. Settlement parameters: the first claim window (proposed 180 days) and `senior_age` (proposed one year). A holder who claims only after the first window shares only what it left, so the window should be long, and wallets should claim automatically when the switch is thrown.
+2. A finite claim period. An early draft of ZIP 2005 (Hopwood and Grigg, April 2025) planned a single dark consensus flag for the switch, a three year recovery window for Orchard after it, and the remaining value sent to the Network Sustainability Mechanism. A claim period of that kind would bound how long validators keep recovery state, and would return lost coins to issuance. Unclaimed value should go only to the Network Sustainability Mechanism. Nobody should be able to read the design as the network, or any party, benefiting from coins that holders failed to claim.
+3. Lockbox and funding stream keys.
+4. Funding of the canary bounty.
+5. Whether P2PQ outputs should be enabled before the switch as optional cold storage.
+6. The ZIP 248 encodings of the new bundles.
 
 ## References
 

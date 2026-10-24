@@ -67,8 +67,8 @@ fn main() {
     let mut n = 0;
     println!("Every ZEC Recoverable: local lab run (simulated chain, test keys only)\n");
     println!(
-        "Parameters: commitment depth {} blocks, dispute window {} blocks\n",
-        LAB_PARAMS.commit_depth, LAB_PARAMS.dispute_window
+        "Parameters: commitment depth {} blocks, dispute window {} blocks, first claim window {} blocks\n",
+        LAB_PARAMS.commit_depth, LAB_PARAMS.dispute_window, LAB_PARAMS.claim_window
     );
 
     let mut w = World::before_switch(LAB_PARAMS);
@@ -117,7 +117,7 @@ fn main() {
     let tx = claim_tx(anchor, pos, w.alice_landing.dest, salt, items);
     let size = tx.claim_size().unwrap();
     assert!(w.lab.mine_with(vec![], vec![tx]).is_empty());
-    step(&mut n, &format!("Alice commits, waits {} blocks, reveals her spending key and both openings ({} bytes of reveal data). She lands {}.", LAB_PARAMS.commit_depth, size, zec(landed(&w, w.alice_landing.dest))));
+    step(&mut n, &format!("Alice commits, waits {} blocks, and reveals her spending key and both openings ({} bytes of claim data). Shielded claims settle together at the end of the first claim window, so claiming early gains nothing.", LAB_PARAMS.commit_depth, size));
 
     // Bob, attacked first by the leaked viewing key.
     let thief = Landing::new(&mut w.rng).dest;
@@ -222,7 +222,15 @@ fn main() {
         ),
     );
 
-    w.lab.mine_empty(LAB_PARAMS.dispute_window);
+    w.lab
+        .mine_empty(LAB_PARAMS.claim_window + LAB_PARAMS.commit_depth);
+    step(
+        &mut n,
+        &format!(
+            "The first claim window ends and shielded claims settle: Alice lands {}.",
+            zec(landed(&w, w.alice_landing.dest))
+        ),
+    );
     let s = w.lab.state();
     let (lt, li) = s.turnstile.unwrap();
     step(&mut n, &format!("After the dispute window every landing is final. Claimed {} of {} transparent and {} of {} Ironwood.", zec(s.claimed.0), zec(lt), zec(s.claimed.1), zec(li)));
@@ -273,6 +281,30 @@ fn main() {
     println!(
         "    SLH-DSA-SHA2-128s verify: {:.2} ms",
         t.elapsed().as_secs_f64() * 1000.0 / iters as f64
+    );
+    // Proof of work stamps for fee free commitment bundles: measure the
+    // BLAKE2b rate and derive the target for an expected 5 s of work.
+    let bundle = [0x5au8; 1 + 1 + 8 * 32];
+    let n = 2_000_000u64;
+    let t = Instant::now();
+    let mut best = [0xffu8; 32];
+    for nonce in 0..n {
+        let h = zcash_recovery::hash::blake2b_256(
+            zcash_recovery::hash::PERS_STAMP,
+            &[&bundle, &nonce.to_le_bytes()],
+        );
+        if h < best {
+            best = h;
+        }
+    }
+    let rate = n as f64 / t.elapsed().as_secs_f64();
+    let expected_hashes = rate * 5.0;
+    let bits = expected_hashes.log2();
+    println!(
+        "    Stamp hashing: {:.2} M BLAKE2b per second; a 5 s stamp needs about 2^{:.1} hashes, so StampTarget is about 2^{:.1}",
+        rate / 1e6,
+        bits,
+        256.0 - bits
     );
     println!("    Sizes: commitment 32 B; Ironwood opening {} B; SLH-DSA public key {} B; signature {} B; registration OP_RETURN 39 B", zcash_recovery::ironwood::OPENING_SIZE, p2pq::PUBLIC_KEY_SIZE, p2pq::SIGNATURE_SIZE);
     println!("\nAll steps behaved as designed. The attack catalogue runs with `cargo test -p recovery-lab`.");

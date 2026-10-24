@@ -6,7 +6,7 @@ The private tier of recovery (docs/DESIGN.md section 7): the same statements as 
 |---|---|---|
 | transparent_key | knowledge of the ECDSA key whose public key hashes to a P2PKH output | the public key |
 | seed | knowledge of a seed whose BIP 44 key at m/44'/133'/account'/change/index hashes to a P2PKH output | the seed, the m/44'/133' node and the path |
-| ironwood | knowledge of a spending key and a recoverable note opening whose commitment is in the rehashed tree and whose nullifier is the one revealed | the key, the note and its position |
+| ironwood | knowledge of a spending key and a recoverable note opening whose (rho, cmx) leaf is in the rehashed tree and whose nullifier is the one revealed; one public bit says whether the note is senior for settlement | the key, the note and its exact position |
 
 Each journal commits the destination and the anchor's key tag.
 

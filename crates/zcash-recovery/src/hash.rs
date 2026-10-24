@@ -21,6 +21,15 @@ pub const PERS_P2PQ: &[u8; 16] = b"ZcashRecov_P2PQ_";
 pub const PERS_MERKLE: &[u8; 16] = b"ZcashRecov_Merkl";
 /// Personalization for proof of work stamps on fee free commitment bundles.
 pub const PERS_STAMP: &[u8; 16] = b"ZcashRecov_Stamp";
+/// Personalization for leaves of the rehashed Ironwood commitment tree.
+pub const PERS_IRONWOOD_LEAF: &[u8; 16] = b"ZcashRecov_IwLea";
+
+/// A leaf of the rehashed Ironwood commitment tree: it binds rho as well as
+/// the extracted commitment, as ZIP 2005 suggests, so duplicate commitments
+/// for the same note cannot collide.
+pub fn ironwood_leaf(rho: &[u8; 32], cmx: &[u8; 32]) -> [u8; 32] {
+    blake2b_256(PERS_IRONWOOD_LEAF, &[rho, cmx])
+}
 
 /// BLAKE2b-256 with a 16-byte personalization over the concatenation of `parts`.
 pub fn blake2b_256(personalization: &[u8; 16], parts: &[&[u8]]) -> [u8; 32] {
@@ -134,6 +143,7 @@ mod tests {
             PERS_P2PQ,
             PERS_MERKLE,
             PERS_STAMP,
+            PERS_IRONWOOD_LEAF,
         ];
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {

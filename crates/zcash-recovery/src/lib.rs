@@ -36,6 +36,16 @@ pub struct Params {
     pub claim_fee_per_coin: u64,
     /// Consensus claim fee per byte of claim data, in zatoshis.
     pub claim_fee_per_byte: u64,
+    /// The first claim window after the switch, in blocks. Every shielded
+    /// claim made in it settles together at its end, so claiming early gains
+    /// nothing.
+    pub claim_window: u32,
+    /// Length of each later settlement epoch, in blocks. Later epochs share
+    /// out only what the first window left.
+    pub settlement_epoch: u32,
+    /// Notes created at least this many blocks before the switch form the
+    /// senior tier at settlement.
+    pub senior_age: u32,
 }
 
 impl Params {
@@ -46,7 +56,26 @@ impl Params {
         max_claimed_coins_per_block: 2000,
         claim_fee_per_coin: 5000,
         claim_fee_per_byte: 1,
+        claim_window: 518_400,
+        settlement_epoch: 103_680,
+        senior_age: 1_261_440,
     };
+
+    /// The settlement epoch of a shielded claim that becomes ready (passes
+    /// the commitment depth) `blocks_after_switch` blocks after the switch.
+    /// Epoch 0 is the first claim window.
+    pub fn settlement_epoch_of(&self, blocks_after_switch: u32) -> u32 {
+        if blocks_after_switch < self.claim_window {
+            0
+        } else {
+            1 + (blocks_after_switch - self.claim_window) / self.settlement_epoch
+        }
+    }
+
+    /// The number of blocks after the switch at which `epoch` settles.
+    pub fn settlement_offset(&self, epoch: u32) -> u32 {
+        self.claim_window + epoch * self.settlement_epoch
+    }
 
     /// The maturity of a claim backed by an anchor of the given class.
     pub fn maturity(&self, class: AnchorClass) -> u32 {
