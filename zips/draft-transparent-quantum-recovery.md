@@ -358,6 +358,11 @@ pool are specified in a companion ZIP.
 
 ## Why commit, delay, reveal
 
+Commit, delay, reveal is an established way to authorize with hashes alone
+(Bonneau and Miller, Fawkescoin, 2014). [^Fawkescoin] The delay is a global
+constant: a delay chosen per claim would let an adversary that can briefly
+reorganize the chain pick a short one.
+
 After the switch, a reveal is safe from theft only if the adversary cannot
 produce the same anchor, and safe from front running only if an earlier
 commitment fixes the destination. Committing first and revealing at least
@@ -367,7 +372,9 @@ deployed without waiting for a post-quantum proof system.
 
 ## Why m/44'/133'
 
-Account-level extended public keys are commonly exported for watch-only use.
+Account-level extended public keys are commonly exported for watch-only use,
+and every unified full viewing key with a transparent P2PKH component
+contains one. [^zip-0316]
 With discrete logarithms, an adversary holding one can derive the account's
 private keys. The coin type node is one hardened step above every account,
 so no public data derived below it reveals it. It is specific to Zcash, so
@@ -449,6 +456,10 @@ A prototype of the rules in this ZIP, with test vectors, is in this repository.
 [^zip-0248]: [ZIP 248: Extensible Transaction Format](https://zips.z.cash/zip-0248)
 
 [^zip-2005]: [ZIP 2005: Ironwood Quantum Recoverability](https://zips.z.cash/zip-2005)
+
+[^zip-0316]: [ZIP 316: Unified Addresses and Unified Viewing Keys](https://zips.z.cash/zip-0316)
+
+[^Fawkescoin]: [J. Bonneau and A. Miller, Fawkescoin: a cryptocurrency without public-key cryptography, Security Protocols Workshop 2014](https://jbonneau.com/doc/BM14-SPW-fawkescoin.pdf)
 
 [^FIPS205]: [FIPS 205: Stateless Hash-Based Digital Signature Standard](https://csrc.nist.gov/pubs/fips/205/final)
 
