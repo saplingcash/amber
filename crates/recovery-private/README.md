@@ -13,11 +13,15 @@ Each journal commits the destination and the anchor's key tag.
 This workspace is separate from the main one because it needs the RISC Zero toolchain:
 
 ```
-cargo install rzup && rzup install
-RISC0_DEV_MODE=1 cargo run --release -p recovery-private -- all
-cargo run --release -p recovery-private -- transparent-key
-cargo run --release -p recovery-private -- seed
-cargo run --release -p recovery-private -- ironwood
+cargo install rzup --locked && rzup install
+# plumbing check with fake receipts
+RISC0_DEV_MODE=1 cargo run --release -p recovery-private -- dev
+# real succinct receipts
+env -u RISC0_DEV_MODE cargo run --release -p recovery-private -- transparent-key
+env -u RISC0_DEV_MODE cargo run --release -p recovery-private -- seed
+env -u RISC0_DEV_MODE cargo run --release -p recovery-private -- ironwood
 ```
 
-Status: written, not yet built.
+A real run refuses to start while `RISC0_DEV_MODE` is set to any value, and stops with an error if a receipt is not a succinct receipt, so a fake receipt can never be reported as a real measurement. `dev` is the only command that accepts fake receipts, and its table is labelled as such. `RECOVERY_SEGMENT_PO2` (16 to 22) lowers the prover's memory use.
+
+Status: builds and runs; all three journals match the open checks with fake receipts. Real receipt measurements are in docs/RESULTS.md once taken.
