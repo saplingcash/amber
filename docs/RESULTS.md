@@ -1,6 +1,6 @@
 # Lab results
 
-First full run, 2026-10-24, on an Apple M3 Pro, release build for the measurements. Everything runs on a simulated chain with test keys. The full transcript of the demo is in [lab-run.txt](lab-run.txt).
+Runs of 2026-10-24 on an Apple M3 Pro, release build for the measurements. The second run adds the consensus claim fee and payment terms (see "Claims cannot be malleated" below). Everything runs on a simulated chain with test keys. The full transcript of the demo is in [lab-run.txt](lab-run.txt).
 
 ## What the lab shows
 
@@ -9,15 +9,15 @@ First full run, 2026-10-24, on an Apple M3 Pro, release build for the measuremen
 3. A canary throws the switch. Elliptic curve spends are rejected from the next block, even with valid signatures.
 4. Every recoverable balance lands in an SLH-DSA-SHA2-128s output and can be spent. Erin's coins stay frozen. Nobody can take them.
 
-## Tests (27, all passing)
+## Tests (28, all passing)
 
 Core crate (12): personalizations distinct; Hash160 known vector; Merkle paths; anchor class ordering; commitments bind every input; BIP 32 test vector 1; HD check accepts only the right path and node; preimage rules (P2PKH, P2SH-P2PK, multisig rejected); registry round trip within the 83 byte relay limit; SLH-DSA sign and verify; canary points stable; known logarithms pass.
 
-Lab attacks (14), each from an adversary that can compute every discrete logarithm:
+Lab tests (15), each from an adversary that can compute every discrete logarithm:
 
 | Test | What it shows |
 |---|---|
-| honest_holders_recover_everything_recoverable | All four recoverable holders and the canary bounty land exactly their value minus fees; a landing is then spent with SLH-DSA |
+| honest_holders_recover_everything_recoverable | All four recoverable holders and the canary bounty land exactly their value minus the consensus claim fees; a landing is then spent with SLH-DSA |
 | ironwood_theft_and_inflation_fail | A random sk cannot claim Alice's note; Alice cannot open her own note to a larger value |
 | double_recovery_and_spent_notes_fail | The same note cannot be claimed twice; a note spent before the switch cannot be claimed |
 | front_running_a_reveal_fails | An adversary that reads the spending key from the mempool and commits first is too young, and later is bound to the earlier commitment's destination |
@@ -29,6 +29,7 @@ Lab attacks (14), each from an adversary that can compute every discrete logarit
 | the_switch_disables_elliptic_curve_spends_even_with_valid_signatures | ECDSA and Ironwood spends are rejected after the switch |
 | canaries_and_landings_check_their_cryptography | A wrong canary is rejected; claims before the switch are rejected; a landing cannot be spent early or by another key |
 | turnstile_bounds_claims_and_shows_the_open_problem | A counterfeit made before the switch can claim first and push an honest late claimer over the turnstile. The total is capped, but who bears the loss is the open problem in DESIGN.md section 14 |
+| claims_cannot_be_malleated_and_payment_terms_are_bound | Changing a claim's destination, payment destination or payment amount breaks the commitment; the fee is fixed by consensus; a later claim under the same anchor is bound to the first destination |
 | proposed_parameters_work_end_to_end | The proposed 1,440 block commitment depth works end to end |
 | hd_anchor_node_is_m_44h_133h | The HD anchor is the m/44'/133' node of the seed |
 
@@ -38,11 +39,11 @@ Vectors (1): the committed `vectors/recovery-vectors.json` matches what the code
 
 | Item | Value |
 |---|---|
-| Ironwood open check (key derivation, note commitment, nullifier) | 2.05 ms per note |
-| HD transparent check (three BIP 32 steps, Hash160) | 0.11 ms per output |
-| SLH-DSA-SHA2-128s verify | 0.63 ms |
-| SLH-DSA-SHA2-128s sign | 655 ms |
-| Alice's claim (spending key and two openings) | 285 bytes of reveal data |
+| Ironwood open check (key derivation, note commitment, nullifier) | 2.05 to 2.11 ms per note |
+| HD transparent check (three BIP 32 steps, Hash160) | 0.10 to 0.11 ms per output |
+| SLH-DSA-SHA2-128s verify | 0.61 to 0.63 ms |
+| SLH-DSA-SHA2-128s sign | 640 to 655 ms |
+| Alice's claim (spending key, two openings, terms) | 318 bytes of claim data; consensus fee 10,318 zatoshis (5,000 per coin plus 1 per byte) |
 | Commitment | 32 bytes |
 | Ironwood opening | 84 bytes |
 | SLH-DSA public key, signature | 32 bytes, 7,856 bytes |

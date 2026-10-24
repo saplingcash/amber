@@ -105,13 +105,14 @@ Why the Orchard 0x02 and Sapling rows need a registration: their note commitment
 
 A recovery commitment is 32 bytes:
 
-    C = BLAKE2b-256(personalization = "ZcashRecov_Commt", anchor_type || len(anchor_material) || anchor_material || dest || salt)
+    C = BLAKE2b-256(personalization = "ZcashRecov_Commt", anchor_type || len(anchor_material) || anchor_material || dest || salt || terms)
 
 where:
 
 1. `anchor_type` is one byte (0x01 Ironwood sk, 0x02 transparent HD node, 0x03 transparent preimage), `len` is the length of the material as a 4 byte little endian integer, and `anchor_material` is the anchor's encoding (section 6), for example the 32 byte sk. The length keeps preimages of different lengths from colliding.
 2. `dest` is the 32 byte destination: the hash of an SLH-DSA public key for a pay to post quantum output (section 8).
 3. `salt` is 32 random bytes.
+4. `terms` is 40 bytes: an optional payment out of the claimed value (a P2PQ destination and an amount, for example for an aggregator), all zero if none. Fixing it in the commitment means nobody who sees the revealed anchor can change it.
 
 Commitments are hiding (by the salt) and binding (by BLAKE2b). They reveal nothing about which funds they cover. A commitment bundle carries one or more commitments, or the BLAKE2b Merkle root of many.
 
@@ -129,7 +130,9 @@ A claim bundle reveals:
 2. the destination and salt,
 3. a reference (height, index) to the commitment,
 4. the list of funds it claims (transparent outpoints, or note openings),
-5. the fee, which is taken out of the claimed value.
+5. the payment terms committed in C.
+
+The claim carries no fee field. Its fee is fixed by consensus: a fee per claimed coin plus a fee per byte of claim data, taken from the first coin's landing. An open claim reveals its anchor, so anyone could rebuild it; if the fee were a field, a miner could raise it and keep most of the value. With the destination and terms fixed by the commitment and the fee fixed by consensus, nothing in a claim is left for a relayer or miner to change. A relayer can drop coins from a claim, which only delays them, since they stay claimable to the same destination.
 
 Validators recompute C, check its depth, and run the anchor specific checks in section 6. A valid claim creates pending landing outputs (section 5.4). It also marks the claimed funds as claimed under that anchor.
 
@@ -157,8 +160,8 @@ Once an anchor's earliest valid commitment is used in a claim, every later claim
 
 ### 5.6 Fees and spam
 
-1. Commitment bundles pay ordinary fees when the poster has spendable funds. Anyone holding post quantum funds may act as an aggregator, posting one Merkle root for many holders' commitments and paying its fee. A claim may then include a payment to the aggregator's P2PQ destination out of the claimed value, at a rate the holder agreed off chain. Aggregators are untrusted: they never see an anchor, and a holder can use several. This follows the pattern of committing many hash commitments under one root (Bonneau and Miller, Fawkescoin, 2014). After the switch, a holder whose funds are all frozen may post a fee free commitment bundle of at most 8 commitments, with a proof of work stamp: a nonce such that `BLAKE2b-256("ZcashRecov_Stamp", bundle || nonce)` falls below a target, with the target set so that a stamp costs a few seconds on a laptop. Each block carries at most 2,000 fee free commitments.
-2. Claims pay their fee out of the claimed value, at ZIP 317 rates plus a per byte component for reveal data.
+1. Commitment bundles pay ordinary fees when the poster has spendable funds. Anyone holding post quantum funds may act as an aggregator, posting one Merkle root for many holders' commitments and paying its fee. The holder's commitment then fixes the aggregator's payment in its terms, at a rate agreed off chain, and the claim pays it out of the claimed value. Aggregators are untrusted: they never see an anchor, and a holder can use several. This follows the pattern of committing many hash commitments under one root (Bonneau and Miller, Fawkescoin, 2014). After the switch, a holder whose funds are all frozen may post a fee free commitment bundle of at most 8 commitments, with a proof of work stamp: a nonce such that `BLAKE2b-256("ZcashRecov_Stamp", bundle || nonce)` falls below a target, with the target set so that a stamp costs a few seconds on a laptop. Each block carries at most 2,000 fee free commitments.
+2. Claims pay a fee fixed by consensus, per coin and per byte (proposed: 5,000 zatoshis per coin plus 1 zatoshi per byte), out of the claimed value. If a claim is superseded, the fee it paid has already gone to its miner and cannot be voided, so later claims on the same coin receive the coin's value minus fees already paid on it. A weak claim therefore costs the coin one claim fee. That is the whole of what griefing with valid weak claims can cost a holder.
 3. Per block caps on claim bundles bound validation work, like ZIP 218's action limits (section 11).
 
 ## 6. Anchor checks
@@ -289,6 +292,7 @@ The canary is a tripwire, not a guarantee. A careful adversary would not reveal 
 | Inflation | rcm hashes all fields: infeasible; turnstile | Outputs have fixed public values | Same | 0x02 and Sapling: residual, only for registrations made after the break, bounded by turnstile |
 | Double recovery | nf checked against the nullifier set and claims | Outpoints marked claimed | Same | nf or outpoint marked claimed |
 | Front running a reveal | Commitment precedes the reveal by 1,440 blocks; same anchor, same destination | Same | Same | The registration fixes the destination |
+| Malleating a claim (fee, destination, payment) | Destination and terms fixed by the commitment, fee fixed by consensus | Same | Same | Destination fixed by the registration, fee by consensus |
 | Reorg erases a commitment | Depth above the 600 block rollback limit | Same | Same | Registrations predate the switch |
 | Censorship | Delays only. Claims stay valid; the dispute window resets only for valid competing claims | Same | Same | Same |
 | Competing claim spam | Invalid claims are rejected in the mempool; a valid competing claim needs a stronger or earlier anchor | Same | Same | Same |

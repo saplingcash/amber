@@ -71,14 +71,49 @@ impl Anchor {
         blake2b_256(PERS_KEY_TAG, &[&[self.type_byte()], &self.material()])
     }
 
-    /// The recovery commitment to this anchor, a destination and a salt.
-    pub fn commitment(&self, dest: &[u8; 32], salt: &[u8; 32]) -> [u8; 32] {
+    /// The recovery commitment to this anchor, a destination, a salt and payment terms.
+    pub fn commitment(&self, dest: &[u8; 32], salt: &[u8; 32], terms: &Terms) -> [u8; 32] {
         let material = self.material();
         let len = (material.len() as u32).to_le_bytes();
         blake2b_256(
             PERS_COMMIT,
-            &[&[self.type_byte()], &len, &material, dest, salt],
+            &[
+                &[self.type_byte()],
+                &len,
+                &material,
+                dest,
+                salt,
+                &terms.bytes(),
+            ],
         )
+    }
+}
+
+/// An optional payment out of the claimed value, fixed in the commitment so
+/// that nobody who sees the revealed anchor can change it.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct Terms {
+    /// P2PQ destination of the payment (for example an aggregator).
+    pub pay_dest: [u8; 32],
+    /// Amount in zatoshis.
+    pub pay_amount: u64,
+}
+
+impl Terms {
+    /// No payment.
+    pub const NONE: Terms = Terms {
+        pay_dest: [0; 32],
+        pay_amount: 0,
+    };
+
+    /// The 40-byte encoding: pay_dest || I2LEOSP64(pay_amount).
+    pub fn bytes(&self) -> [u8; 40] {
+        let mut out = [0u8; 40];
+        out[..32].copy_from_slice(&self.pay_dest);
+        out[32..].copy_from_slice(&self.pay_amount.to_le_bytes());
+        out
     }
 }
 
@@ -95,16 +130,21 @@ mod tests {
     #[test]
     fn commitments_bind_every_input() {
         let a = Anchor::IronwoodSk([1; 32]);
-        let base = a.commitment(&[2; 32], &[3; 32]);
-        assert_ne!(base, a.commitment(&[9; 32], &[3; 32]));
-        assert_ne!(base, a.commitment(&[2; 32], &[9; 32]));
+        let base = a.commitment(&[2; 32], &[3; 32], &Terms::NONE);
+        assert_ne!(base, a.commitment(&[9; 32], &[3; 32], &Terms::NONE));
+        assert_ne!(base, a.commitment(&[2; 32], &[9; 32], &Terms::NONE));
         assert_ne!(
             base,
-            Anchor::IronwoodSk([4; 32]).commitment(&[2; 32], &[3; 32])
+            Anchor::IronwoodSk([4; 32]).commitment(&[2; 32], &[3; 32], &Terms::NONE)
         );
         // Same material under another anchor type gives another commitment.
         let p = Anchor::TransparentPreimage(vec![1; 32]);
-        assert_ne!(base, p.commitment(&[2; 32], &[3; 32]));
+        assert_ne!(base, p.commitment(&[2; 32], &[3; 32], &Terms::NONE));
+        let paid = Terms {
+            pay_dest: [5; 32],
+            pay_amount: 1,
+        };
+        assert_ne!(base, a.commitment(&[2; 32], &[3; 32], &paid));
         assert_ne!(a.key_tag(), p.key_tag());
     }
 }

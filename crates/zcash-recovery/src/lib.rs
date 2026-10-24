@@ -21,7 +21,7 @@ pub mod p2pq;
 pub mod registry;
 pub mod transparent;
 
-pub use anchor::{Anchor, AnchorClass};
+pub use anchor::{Anchor, AnchorClass, Terms};
 
 /// Consensus parameters of the recovery rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -32,6 +32,10 @@ pub struct Params {
     pub dispute_window: u32,
     /// Maximum number of claimed coins per block.
     pub max_claimed_coins_per_block: u32,
+    /// Consensus claim fee per claimed coin, in zatoshis.
+    pub claim_fee_per_coin: u64,
+    /// Consensus claim fee per byte of claim data, in zatoshis.
+    pub claim_fee_per_byte: u64,
 }
 
 impl Params {
@@ -40,6 +44,8 @@ impl Params {
         commit_depth: 1440,
         dispute_window: 103_680,
         max_claimed_coins_per_block: 2000,
+        claim_fee_per_coin: 5000,
+        claim_fee_per_byte: 1,
     };
 
     /// The maturity of a claim backed by an anchor of the given class.

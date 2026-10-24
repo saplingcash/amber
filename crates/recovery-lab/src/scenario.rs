@@ -24,6 +24,8 @@ pub const LAB_PARAMS: Params = Params {
     commit_depth: 6,
     dispute_window: 30,
     max_claimed_coins_per_block: 2000,
+    claim_fee_per_coin: 5000,
+    claim_fee_per_byte: 1,
 };
 
 /// One zatoshi based unit for readability.
@@ -341,7 +343,7 @@ impl World {
         let salt = self.rng.bytes32();
         (
             Tx::Commit {
-                commitments: vec![anchor.commitment(&dest, &salt)],
+                commitments: vec![anchor.commitment(&dest, &salt, &zcash_recovery::Terms::NONE)],
             },
             salt,
         )

@@ -12,7 +12,7 @@ use k256::ecdsa::signature::{Signer as _, Verifier as _};
 use k256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
-use zcash_recovery::anchor::{Anchor, AnchorClass};
+use zcash_recovery::anchor::{Anchor, AnchorClass, Terms};
 use zcash_recovery::canary::{check_canary, CanaryCurve};
 use zcash_recovery::hash::{blake2b_256, hash160};
 use zcash_recovery::ironwood::{check_opening, IronwoodOpening};
@@ -141,10 +141,19 @@ pub struct Claim {
     pub dest: [u8; 32],
     /// Salt of the commitment or registration.
     pub salt: [u8; 32],
+    /// Payment terms fixed in the commitment (none for registered claims).
+    pub terms: Terms,
     /// Coins claimed.
     pub items: Vec<ClaimItem>,
-    /// Fee, taken from the first coin.
-    pub fee: u64,
+}
+
+impl Claim {
+    /// The consensus claim fee: per coin plus per byte. It is not a field of
+    /// the claim, so nobody who sees a revealed anchor can change it.
+    pub fn fee(&self, params: &Params) -> u64 {
+        let size = Tx::Claim(self.clone()).claim_size().expect("a claim") as u64;
+        params.claim_fee_per_coin * self.items.len() as u64 + params.claim_fee_per_byte * size
+    }
 }
 
 /// A transaction in the lab.
@@ -230,7 +239,7 @@ impl Tx {
     pub fn claim_size(&self) -> Option<usize> {
         let Tx::Claim(c) = self else { return None };
         let anchor = match &c.anchor {
-            ClaimAnchor::Open { anchor, .. } => 1 + anchor.material().len() + 12,
+            ClaimAnchor::Open { anchor, .. } => 1 + anchor.material().len() + 11 + 40,
             ClaimAnchor::Registered { .. } => 32,
         };
         let items: usize = c
@@ -242,7 +251,7 @@ impl Tx {
                 ClaimItem::Transparent { .. } => 36,
             })
             .sum();
-        Some(anchor + 32 + 32 + 8 + items)
+        Some(1 + anchor + 32 + 32 + 1 + items)
     }
 }
 
@@ -262,10 +271,14 @@ pub struct CoinClaim {
     pub class: AnchorClass,
     /// Position of its commitment or registration.
     pub position: Position,
-    /// The P2PQ output it created.
-    pub landing: OutPoint,
+    /// The P2PQ outputs it created for this coin (the landing, and for the
+    /// first coin of a claim, any payment under its terms).
+    pub landings: Vec<OutPoint>,
     /// Value of the coin.
     pub value: u64,
+    /// Fees already paid to miners on this coin by this and superseded claims.
+    /// They cannot be voided, so later claims on the coin receive less.
+    pub fees_paid: u64,
 }
 
 /// Why the lab rejected a transaction.
@@ -330,11 +343,13 @@ pub struct State {
     /// Earliest type T registration per address.
     pub first_registration: HashMap<Script, [u8; 32]>,
     /// Earliest opened commitment per anchor key tag: (position, destination).
-    pub anchor_destination: HashMap<[u8; 32], (Position, [u8; 32])>,
+    pub anchor_destination: HashMap<[u8; 32], (Position, [u8; 32], Terms)>,
     /// Claims per coin.
     pub claims: HashMap<Coin, CoinClaim>,
     /// Canary bounty pool.
     pub canary_bounty: u64,
+    /// Claim fees paid to miners.
+    pub claim_fees: u64,
 }
 
 impl State {
@@ -359,6 +374,7 @@ impl State {
             anchor_destination: HashMap::new(),
             claims: HashMap::new(),
             canary_bounty: 0,
+            claim_fees: 0,
         }
     }
 
@@ -631,7 +647,7 @@ impl State {
         let switch = self.switch_height.expect("switched");
         let (class, position) = match &claim.anchor {
             ClaimAnchor::Open { anchor, commitment } => {
-                let c = anchor.commitment(&claim.dest, &claim.salt);
+                let c = anchor.commitment(&claim.dest, &claim.salt, &claim.terms);
                 let pos = *self
                     .commitments
                     .get(&c)
@@ -644,14 +660,15 @@ impl State {
                 }
                 let tag = anchor.key_tag();
                 match self.anchor_destination.get(&tag) {
-                    Some((p, d)) if *p < pos && *d != claim.dest => {
+                    Some((p, d, t)) if *p < pos && (*d != claim.dest || *t != claim.terms) => {
                         return Err(rule(
                             "an earlier commitment fixes this anchor's destination",
                         ));
                     }
-                    Some((p, _)) if *p <= pos => {}
+                    Some((p, _, _)) if *p <= pos => {}
                     _ => {
-                        self.anchor_destination.insert(tag, (pos, claim.dest));
+                        self.anchor_destination
+                            .insert(tag, (pos, claim.dest, claim.terms));
                     }
                 }
                 (anchor.class(), pos)
@@ -668,6 +685,9 @@ impl State {
                     != Registration::Transparent(transparent_payload(&claim.dest, &claim.salt))
                 {
                     return Err(rule("registration does not open to this destination"));
+                }
+                if claim.terms != Terms::NONE {
+                    return Err(rule("registered claims carry no payment terms"));
                 }
                 (AnchorClass::Registered, rec.position)
             }
@@ -740,7 +760,7 @@ impl State {
         // Resolution against existing claims, per coin.
         for (coin, _, _) in &coins {
             if let Some(existing) = self.claims.get(coin) {
-                let landing = self.utxos.get(&existing.landing);
+                let landing = existing.landings.last().and_then(|l| self.utxos.get(l));
                 let matured = match landing {
                     Some(TxOut::P2pq { matures_at, .. }) => h >= *matures_at,
                     _ => true, // already spent: final
@@ -756,11 +776,15 @@ impl State {
             }
         }
 
-        // Fees and turnstiles.
-        let total: u64 = coins.iter().map(|c| c.1).sum();
-        if claim.fee > coins[0].1 {
-            return Err(rule("fee larger than the first coin"));
+        // Fees and turnstiles. What a coin can still pay out is its value
+        // minus fees already paid on it by superseded claims.
+        let fee = claim.fee(&self.params);
+        let available = |c: &Coin, v: u64| v - self.claims.get(c).map(|x| x.fees_paid).unwrap_or(0);
+        let first_available = available(&coins[0].0, coins[0].1);
+        if fee + claim.terms.pay_amount > first_available {
+            return Err(rule("first coin does not cover the fee and payment"));
         }
+        let availables: Vec<u64> = coins.iter().map(|(c, v, _)| available(c, *v)).collect();
         let (lim_t, lim_i) = self.turnstile.expect("fixed at the switch");
         let mut add_t = 0u64;
         let mut add_i = 0u64;
@@ -775,33 +799,61 @@ impl State {
         if self.claimed.0 + add_t > lim_t || self.claimed.1 + add_i > lim_i {
             return Err(rule("claims would exceed the pool's turnstile"));
         }
-        let _ = total;
 
         // Apply: void superseded landings, create new ones.
         let maturity = h + self.params.maturity(class);
+        let mut next_index = 0u32;
         for (i, (coin, value, ironwood)) in coins.iter().enumerate() {
+            let mut fees_paid = 0;
             if let Some(old) = self.claims.get(coin) {
-                self.utxos.remove(&old.landing);
-                self.voided.insert(old.landing);
+                for l in &old.landings {
+                    self.utxos.remove(l);
+                    self.voided.insert(*l);
+                }
+                fees_paid = old.fees_paid;
                 if *ironwood {
                     self.claimed.1 -= old.value;
                 } else {
                     self.claimed.0 -= old.value;
                 }
             }
+            let mut landings = vec![];
+            let mut out_value = availables[i];
+            if i == 0 {
+                out_value -= fee + claim.terms.pay_amount;
+                fees_paid += fee;
+                self.claim_fees += fee;
+                if claim.terms.pay_amount > 0 {
+                    let pay = OutPoint {
+                        txid,
+                        index: next_index,
+                    };
+                    next_index += 1;
+                    self.utxos.insert(
+                        pay,
+                        TxOut::P2pq {
+                            value: claim.terms.pay_amount,
+                            dest: claim.terms.pay_dest,
+                            matures_at: maturity,
+                        },
+                    );
+                    landings.push(pay);
+                }
+            }
             let landing = OutPoint {
                 txid,
-                index: i as u32,
+                index: next_index,
             };
-            let fee = if i == 0 { claim.fee } else { 0 };
+            next_index += 1;
             self.utxos.insert(
                 landing,
                 TxOut::P2pq {
-                    value: value - fee,
+                    value: out_value,
                     dest: claim.dest,
                     matures_at: maturity,
                 },
             );
+            landings.push(landing);
             if *ironwood {
                 self.claimed.1 += value;
             } else {
@@ -812,8 +864,9 @@ impl State {
                 CoinClaim {
                     class,
                     position,
-                    landing,
+                    landings,
                     value: *value,
+                    fees_paid,
                 },
             );
         }

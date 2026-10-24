@@ -29,37 +29,44 @@ The terms below are to be interpreted as follows:
 
 Discrete-logarithm-breaking adversary
 
-: An adversary able to compute discrete logarithms on the elliptic curves used
-  by Zcash, by quantum computation or otherwise, as in ZIP 2005. [^zip-2005]
+: An adversary able to compute discrete logarithms on every elliptic curve
+  used by Zcash, by quantum computation or otherwise, as in ZIP 2005.
+  [^zip-2005] It may also run Grover's algorithm against hash functions.
 
 Recovery switch
 
-: The point, at the block height $\mathsf{RecoverySwitchHeight}$, from which
-  transparent inputs authorized by ECDSA signatures are no longer valid and
-  the recovery rules of this ZIP apply. Its activation is described in
-  [Activation of the recovery switch](#activation-of-the-recovery-switch).
+: The block height $\mathsf{RecoverySwitchHeight}$ from which transparent
+  inputs authorized by ECDSA signatures are no longer valid and claims under
+  this ZIP become valid. See [Activation of the recovery switch](#activation-of-the-recovery-switch).
 
 Revealed script
 
-: A public key or redeem script is revealed if it appears in any transparent
-  input script, or in any transparent output script other than as a hash, in a
-  block at a height below $\mathsf{RecoverySwitchHeight}$.
+: A byte string $\mathsf{s}$ is revealed if, in some block at a height below
+  $\mathsf{RecoverySwitchHeight}$, $\mathsf{s}$ appears as a data push in a
+  transparent input's scriptSig (including as a redeem script or as a public
+  key), or as a public key push in a transparent output script.
 
 Post-quantum destination
 
-: A 32-byte value $\mathsf{dest}$ identifying who can spend a pay to post-quantum key hash
-  (P2PQ) output, as defined in
+: A 32-byte value $\mathsf{dest}$ identifying who can spend a pay to
+  post-quantum key hash (P2PQ) output, as defined in
   [Post-quantum landing outputs](#post-quantum-landing-outputs).
 
 Recovery commitment
 
-: A 32-byte hiding and binding commitment to an anchor and a post-quantum
-  destination, as defined in [Recovery commitments](#recovery-commitments).
+: A 32-byte hiding and binding commitment to an anchor, a post-quantum
+  destination and payment terms, as defined in
+  [Recovery commitments](#recovery-commitments).
+
+Anchor
+
+: The data a claim uses to show ownership of transparent outputs: an HD node,
+  a preimage, or a registration.
 
 Claim
 
-: A transaction component that reclaims transparent outputs after the recovery
-  switch, as defined in [Claims](#claims).
+: A transaction component that reclaims transparent outputs after the
+  recovery switch, as defined in [Claims](#claims).
 
 
 # Abstract
@@ -70,80 +77,82 @@ attack. It defines a recovery switch that disables ECDSA-authorized
 transparent spends, three ways to show ownership of a transparent output
 afterwards, and a minimal post-quantum output type for the recovered value.
 
-The three ways are: revealing a hardened BIP 44 node for outputs of HD
-wallets; revealing a public key or redeem script that was never revealed on
+The three ways are: revealing the hardened BIP 44 node m/44'/133' of an HD
+wallet; revealing a public key or redeem script that was never revealed on
 chain; and a registration made before the switch, authenticated by an
 ordinary transparent spend. Each reveal is protected against front running by
-a commit, delay, reveal protocol. The checks use only hash functions and
-deterministic computation, so this proposal does not depend on the choice of a
-post-quantum proof system. An optional private form, using a post-quantum
-zero-knowledge proof of knowledge as scoped in zips#1302, is described for a
+a commit, delay, reveal protocol. Every check uses only hash functions and
+deterministic computation, so this proposal does not depend on the choice of
+a post-quantum proof system. A private form using a post-quantum
+zero-knowledge proof of knowledge, as scoped in zips#1302, is outlined for a
 later deployment.
 
 
 # Motivation
 
 On 2026-10-23 the transparent chain value pool held 11,968,063 ZEC, 70.4% of
-the supply. ZIP 2005 makes *Ironwood-pool* notes recoverable, but explicitly
-does not address transparent funds. [^zip-2005]
+the supply. ZIP 2005 makes *Ironwood-pool* notes recoverable, but does not
+address transparent funds. [^zip-2005]
 
-Any discrete-logarithm-breaking adversary can forge ECDSA signatures for
-every transparent address whose public key has been revealed. A survey of the
-500 largest transparent addresses on 2026-10-24, which together hold 84.6%
-of the transparent pool, found 5.70M ZEC (56%) at addresses that had already
-spent and so had revealed their public key or redeem script. For the 10
-largest addresses the share was 77%.
+A discrete-logarithm-breaking adversary can forge ECDSA signatures for every
+transparent address whose public key is known to it. A survey of the 500
+largest transparent addresses on 2026-10-24, which together hold 84.6% of the
+transparent pool, found 5.70M ZEC (56%) at addresses that had already spent
+and so had revealed their public key or redeem script. For the 10 largest
+addresses the share was 77%.
 
-Once the elliptic curve protocols are switched off, every transparent output
-becomes unspendable unless a recovery path exists. This ZIP provides that
-path for as many outputs as can be recovered safely, and makes the remaining
-gap explicit so holders can close it themselves before the switch.
+ZIP 2005 explains why the elliptic curve protocols must be switched off before
+such an adversary appears. Once they are, every transparent output becomes
+unspendable unless a recovery path exists. This ZIP provides that path for
+every output that can be recovered safely, and makes the remaining gap
+explicit so holders can close it themselves before the switch.
 
 
 # Privacy Implications
 
-Open claims reveal what transparent outputs already reveal (addresses,
-values) plus the public key or redeem script, or, for HD claims, the link
-between all transparent addresses derived under the revealed coin type node.
-That link was previously known only to the wallet. Claims are made only after
-the switch, when ECDSA keys no longer authorize anything.
-
-Recovery commitments are hiding: they reveal neither the anchor nor the
-destination until the claim.
-
-A type T registration is an ordinary transparent spend with an OP_RETURN
-output. It reveals that the spending addresses registered, but not the
-destination.
-
-The private form described under [Rationale](#rationale) reveals only the
-claimed outputs and the destination.
+1. Recovery commitments are hiding. They reveal neither the anchor, the
+   destination nor which outputs they cover until a claim opens them.
+2. An HD claim reveals the node m/44'/133', and so the link between every
+   transparent address the wallet derived under it. That link was previously
+   known only to the wallet. Claims are made only after the switch, when
+   ECDSA keys no longer authorize anything, so this costs privacy and not
+   funds.
+3. A preimage claim reveals a public key or redeem script.
+4. A type T registration is an ordinary transparent spend with an OP_RETURN
+   output. It reveals that the spending addresses registered, but not the
+   destination.
+5. The private form outlined under [Rationale](#the-private-form) reveals only
+   the claimed outputs, the destination, and a key tag.
 
 
 # Requirements
 
 1. After the recovery switch, a discrete-logarithm-breaking adversary MUST NOT
-   be able to claim an output whose holder has an HD anchor, a type T
-   registration earlier than any made by the adversary, or a key or script
-   that has not leaked.
-2. Claims MUST NOT be able to create value: each output is claimed at most
-   once, and the total value claimed MUST NOT exceed the transparent chain
-   value pool balance at the switch.
-3. The checks MUST rely only on hash functions and deterministic computation.
-4. Holders of HD wallets and of addresses that have never spent MUST NOT need
-   to take any action before the switch.
-5. Registrations MUST be possible before this ZIP activates, using only
+   be able to obtain the value of an output whose holder has an HD anchor, a
+   type T registration earlier than any made by the adversary, or a preimage
+   that never leaked.
+2. Claims MUST NOT create value. Each output pays out at most once, and the
+   total paid out MUST NOT exceed the transparent chain value pool balance at
+   the switch.
+3. No party other than the holder MUST be able to change how much of a claimed
+   output goes to the holder's destination.
+4. Every check MUST rely only on hash functions and deterministic computation.
+5. Holders of HD wallets, and holders of addresses that have never spent,
+   MUST NOT need to act before the switch.
+6. Registrations MUST be possible before this ZIP activates, using only
    transactions that are valid and standard today.
-6. Validation cost per block MUST be bounded.
+7. Validation cost per block MUST be bounded.
 
 
 # Non-requirements
 
-1. Recovery of outputs already spent by an adversary before the switch.
-2. Recovery of non-HD transparent outputs whose public key or script was
-   revealed on chain and that were never registered. A discrete-logarithm-
-   breaking adversary cannot be told apart from the holder for those outputs.
-3. Recovery of top-level P2PK, bare multisig, and nonstandard outputs. On
-   2026-10-24, unspent P2PK outputs held about 789 ZEC.
+1. Recovery of outputs already spent before the switch, including by an
+   adversary.
+2. Recovery of non-HD outputs whose public key or script was revealed on chain
+   and that were never registered. For those, a discrete-logarithm-breaking
+   adversary cannot be told apart from the holder.
+3. Recovery of top-level P2PK, bare multisig and nonstandard outputs. On
+   2026-10-24 unspent top-level P2PK outputs held about 789 ZEC.
 4. Normal payments after the switch beyond the P2PQ landing outputs.
 5. Privacy against a discrete-logarithm-breaking adversary for past
    transactions.
@@ -153,187 +162,308 @@ claimed outputs and the destination.
 
 ## Constants
 
-| Constant | Value |
+| Constant | Value | Meaning |
+|---|---|---|
+| $\mathsf{RecoveryCommitDepth}$ | 1440 | blocks a commitment must be buried before it can be opened; also the maturity of HD claims |
+| $\mathsf{RecoveryDisputeWindow}$ | 103680 | maturity of PREIMAGE and REGISTERED claims |
+| $\mathsf{MaxClaimedOutputsPerBlock}$ | 2000 | transparent outputs claimed per block |
+| $\mathsf{MaxClaimBytesPerBlock}$ | 500000 | bytes of claim bundles per block |
+| $\mathsf{MaxStampedCommitmentsPerBlock}$ | 2000 | commitments in fee-free bundles per block |
+| $\mathsf{ClaimFeePerOutput}$ | 5000 zatoshis | consensus claim fee per claimed output |
+| $\mathsf{ClaimFeePerByte}$ | 1 zatoshi | consensus claim fee per byte of claim bundle |
+| $\mathsf{StampTarget}$ | to be set | proof of work target for fee-free commitment bundles |
+
+The values assume the 25-second block target spacing of ZIP 218.
+[^zip-0218] $\mathsf{RecoveryCommitDepth}$ exceeds the 600-block rollback
+depth that ZIP 218 asks nodes to support. The per block limits are set so that
+claim validation stays well below ZIP 218's worst case block verification
+time. A reference implementation checks an HD claim in about 0.11 ms per
+output on a current laptop core.
+
+## Notation
+
+1. $\mathsf{H}_{p}(x)$ is $\mathsf{BLAKE2b\text{-}256}$ with the 16-byte
+   personalization $p$, applied to $x$.
+2. $\mathsf{Hash160}(x) = \mathsf{RIPEMD\text{-}160}(\mathsf{SHA\text{-}256}(x))$.
+3. $\mathsf{I2LEOSP}_\ell(n)$ is the $\ell$-bit little-endian encoding of $n$.
+4. $\mathsf{CompactSize}$ is the variable length integer encoding of § 7.1.
+5. $||$ is concatenation.
+
+Personalizations used in this ZIP:
+
+| Name | Personalization |
 |---|---|
-| $\mathsf{RecoveryCommitDepth}$ | 1440 blocks |
-| $\mathsf{RecoveryDisputeWindow}$ | 103680 blocks |
-| $\mathsf{MaxClaimedOutputsPerBlock}$ | 2000 |
-| $\mathsf{MaxClaimBytesPerBlock}$ | 500000 |
-| $\mathsf{MaxStampedCommitmentsPerBlock}$ | 2000 |
-
-These values assume the 25-second block target spacing of ZIP 218. [^zip-0218]
-$\mathsf{RecoveryCommitDepth}$ exceeds the 600-block rollback depth that
-ZIP 218 asks nodes to support.
-
-## Hash functions
-
-Let $\mathsf{H}_{p}(x)$ denote $\mathsf{BLAKE2b\text{-}256}$ with 16-byte
-personalization $p$ applied to $x$. Let $\mathsf{Hash160}(x) =
-\mathsf{RIPEMD\text{-}160}(\mathsf{SHA\text{-}256}(x))$.
+| commitment | `ZcashRecov_Commt` |
+| key tag | `ZcashRecov_KeyTg` |
+| type T registration | `ZcashRecov_RegTr` |
+| P2PQ destination | `ZcashRecov_P2PQ_` |
+| Merkle node | `ZcashRecov_Merkl` |
+| stamp | `ZcashRecov_Stamp` |
 
 ## Post-quantum landing outputs
 
-A P2PQ output is a pair $(\mathsf{value}, \mathsf{dest})$ where
-$\mathsf{dest} = \mathsf{H}_{\texttt{"ZcashRecov\_P2PQ\_"}}(\mathsf{pk})$ and
-$\mathsf{pk}$ is an SLH-DSA-SHA2-128s public key. [^FIPS205]
+A P2PQ output is a pair $(\mathsf{value}, \mathsf{dest})$ with
+$\mathsf{dest} = \mathsf{H}_{\texttt{"ZcashRecov\_P2PQ\_"}}(\mathsf{pk})$, where
+$\mathsf{pk}$ is a 32-byte SLH-DSA-SHA2-128s public key. [^FIPS205]
 
-A P2PQ output is spent by revealing $\mathsf{pk}$ and an SLH-DSA-SHA2-128s
-signature on the transaction's signature digest. P2PQ outputs are carried in a
-dedicated bundle of the extensible transaction format. [^zip-0248] The bundle
-encoding, its value balance entry, and its signature digest are specified in a
-companion ZIP.
+A P2PQ output is spent by revealing $\mathsf{pk}$ and a 7,856-byte
+SLH-DSA-SHA2-128s signature over the transaction's signature digest, with the
+context string `Zcash P2PQ v1`. The validator checks that $\mathsf{pk}$ hashes
+to $\mathsf{dest}$ and that the signature verifies.
 
 From $\mathsf{RecoverySwitchHeight}$, P2PQ outputs MAY be created by claims,
-by coinbase transactions, and by transactions spending P2PQ outputs. Before
-$\mathsf{RecoverySwitchHeight}$, P2PQ outputs MUST NOT be created.
+by coinbase transactions, by canaries, and by transactions spending P2PQ
+outputs. Before $\mathsf{RecoverySwitchHeight}$ they MUST NOT be created.
+
+P2PQ outputs are carried in a dedicated bundle of the extensible transaction
+format. [^zip-0248] Its value balance entry and its contribution to the
+signature digest are to be specified with the other ZIP 248 bundle
+registrations.
+
+## Anchors and key tags
+
+| anchorType | Name | anchorMaterial | Length |
+|---|---|---|---|
+| 0x02 | HD | $\mathsf{k} \,||\, \mathsf{c}$: private key and chain code of the node m/44'/133' | 64 |
+| 0x03 | PREIMAGE | a public key encoding or redeem script $\mathsf{s}$ | 33, 35, 65 or 25 |
+
+(Type 0x01 is reserved for *Ironwood-pool* spending keys, specified separately.)
+
+The key tag of an anchor is
+
+$$\mathsf{keyTag} = \mathsf{H}_{\texttt{"ZcashRecov\_KeyTg"}}(\mathsf{anchorType} \,||\, \mathsf{anchorMaterial}).$$
 
 ## Recovery commitments
 
 A recovery commitment is
 
-$$\mathsf{C} = \mathsf{H}_{\texttt{"ZcashRecov\_Commt"}}(\mathsf{anchorType} \,||\, \mathsf{I2LEOSP}_{32}(\mathsf{len}(\mathsf{anchorMaterial})) \,||\, \mathsf{anchorMaterial} \,||\, \mathsf{dest} \,||\, \mathsf{salt})$$
+$$\mathsf{C} = \mathsf{H}_{\texttt{"ZcashRecov\_Commt"}}(\mathsf{anchorType} \,||\, \mathsf{I2LEOSP}_{32}(\mathsf{len}(\mathsf{anchorMaterial})) \,||\, \mathsf{anchorMaterial} \,||\, \mathsf{dest} \,||\, \mathsf{salt} \,||\, \mathsf{terms})$$
 
-where $\mathsf{anchorType}$ is one byte (0x02 for HD, 0x03 for PREIMAGE),
-$\mathsf{anchorMaterial}$ is the encoding given below for that anchor type,
-prefixed by its length in bytes, and $\mathsf{salt}$ is 32 bytes.
+where $\mathsf{salt}$ is 32 random bytes and
+$\mathsf{terms} = \mathsf{payDest} \,||\, \mathsf{I2LEOSP}_{64}(\mathsf{payAmount})$
+is 40 bytes naming an optional payment, out of the claimed value, to the P2PQ
+destination $\mathsf{payDest}$, for example to an aggregator that posted the
+commitment. $\mathsf{terms}$ is all zero bytes when there is no payment.
 
-A recovery commitment bundle contains a list of 1 to 8 commitments, or a single
-32-byte BLAKE2b Merkle root of up to $2^{16}$ commitments, built with
-$\mathsf{H}_{\texttt{"ZcashRecov\_Merkl"}}$ on pairs of child nodes.
+### Commitment bundle
 
-Recovery commitment bundles are valid from the activation of this ZIP, before
-and after the recovery switch. A bundle MAY pay its fee in the usual way. From
-$\mathsf{RecoverySwitchHeight}$, a bundle that pays no fee MUST contain at most
-8 commitments and a 32-byte $\mathsf{stamp}$ such that
-$\mathsf{H}_{\texttt{"ZcashRecov\_Stamp"}}(\mathsf{bundle} \,||\, \mathsf{stamp})$,
-read as a little-endian integer, is below $\mathsf{StampTarget}$. A block
-MUST NOT contain more than $\mathsf{MaxStampedCommitmentsPerBlock}$
-commitments in fee-free bundles.
+| Field | Size | Description |
+|---|---|---|
+| flags | 1 | bit 0: rooted; bit 1: stamped; other bits MUST be 0 |
+| nItems | 1 | 1 to 8 |
+| items | 32 × nItems | commitments, or, if rooted, Merkle roots |
+| stamp | 32 if stamped | proof of work stamp |
 
-The position of a commitment is $(\mathsf{height}, \mathsf{txIndex},
-\mathsf{commitmentIndex})$. Positions are ordered lexicographically.
+A Merkle root is computed over up to $2^{16}$ commitments as a binary tree of
+$\mathsf{H}_{\texttt{"ZcashRecov\_Merkl"}}(\mathsf{left} \,||\, \mathsf{right})$
+nodes, where an odd node at any level is paired with itself.
+
+The position of a commitment is
+$(\mathsf{height}, \mathsf{txIndex}, \mathsf{itemIndex}, \mathsf{leafIndex})$,
+with $\mathsf{leafIndex} = 0$ for an unrooted item. Positions are ordered
+lexicographically.
+
+Commitment bundles are valid from the activation of this ZIP, before and after
+the switch. A bundle MAY pay a fee in the usual way. From
+$\mathsf{RecoverySwitchHeight}$, a bundle that pays no fee MUST be stamped:
+$\mathsf{H}_{\texttt{"ZcashRecov\_Stamp"}}(\mathsf{flags} \,||\, \mathsf{nItems} \,||\, \mathsf{items} \,||\, \mathsf{stamp})$,
+read as a little-endian integer, MUST be below $\mathsf{StampTarget}$. A block
+MUST NOT contain more than $\mathsf{MaxStampedCommitmentsPerBlock}$ items in
+stamped bundles.
 
 ## Registrations
 
 A type T registration is a transaction mined at a height below
-$\mathsf{RecoverySwitchHeight}$ that spends at least one transparent input, and
-that has exactly one OP_RETURN output whose script is
+$\mathsf{RecoverySwitchHeight}$ that spends at least one transparent input and
+has exactly one OP_RETURN output whose script is
 
-    OP_RETURN <push of 37 bytes: "ZQR1" || 0x54 || R>
+    0x6a 0x25 "ZQR1" 0x54 R
 
-where $\mathsf{R} = \mathsf{H}_{\texttt{"ZcashRecov\_RegTr"}}(\mathsf{dest} \,||\, \mathsf{salt})$.
+that is, OP_RETURN followed by a 37-byte push of the ASCII bytes `ZQR1`, the
+type byte 0x54, and
+$\mathsf{R} = \mathsf{H}_{\texttt{"ZcashRecov\_RegTr"}}(\mathsf{dest} \,||\, \mathsf{salt})$.
 
 The registration covers every transparent address (P2PKH public key hash or
-P2SH script hash) that the transaction spends from. Its position is
-$(\mathsf{height}, \mathsf{txIndex})$.
+P2SH script hash) of the outputs that the transaction's transparent inputs
+spend. Its position is $(\mathsf{height}, \mathsf{txIndex})$.
 
-Registrations need no consensus change before this ZIP activates. The 37-byte
-push is within the 83-byte OP_RETURN relay limit of zcashd and Zebra. Wallets
-SHOULD create registrations as transactions that send the registering
-addresses' funds back to themselves or to an *Ironwood-pool* address.
+For each address, the earliest registration covering it (by position) is the
+address's registration. Later registrations covering the same address have no
+effect for it.
+
+Registrations need no consensus change before this ZIP activates. The 39-byte
+script is within the 83-byte OP_RETURN relay limit of zcashd and Zebra. A
+registration is authenticated by the ordinary script validation of its
+inputs, so a P2SH multisig address registers with the signatures its script
+requires. Wallets SHOULD create registrations as transactions that send the
+registering addresses' funds back to the same addresses or to an
+*Ironwood-pool* address.
 
 ## Claims
 
-A transparent claim contains:
+### Claim bundle
 
-* $\mathsf{anchorType}$ ∈ {HD, PREIMAGE, REGISTERED};
-* the anchor reveal (below);
-* $\mathsf{dest}$ and $\mathsf{salt}$;
-* for HD and PREIMAGE, the position of a recovery commitment;
-  for REGISTERED, the txid of a type T registration;
-* a list of claimed outpoints, each with the data its anchor type requires;
-* $\mathsf{fee}$.
+| Field | Size | Description |
+|---|---|---|
+| anchorType | 1 | 0x02 HD, 0x03 PREIMAGE, 0x52 REGISTERED |
+| anchorMaterial | CompactSize length, then bytes | absent for REGISTERED |
+| dest | 32 | |
+| salt | 32 | |
+| terms | 40 | absent for REGISTERED |
+| reference | see below | |
+| nOutputs | CompactSize | 1 or more |
+| outputs | see below | |
 
-A claim creates one P2PQ output to $\mathsf{dest}$ with value equal to the sum
-of the claimed outpoints' values minus $\mathsf{fee}$. That output MUST NOT be
-spent until its maturity: $\mathsf{RecoveryCommitDepth}$ blocks after the
-claim's height for an HD claim, and $\mathsf{RecoveryDisputeWindow}$ blocks
-after the claim's height for a PREIMAGE or REGISTERED claim.
+For HD and PREIMAGE the reference is the commitment's position (height 4
+bytes, txIndex 4 bytes, itemIndex 1 byte, leafIndex 2 bytes), followed, for a
+rooted item, by its Merkle path (depth 1 byte, then depth × 32 bytes of
+siblings from the leaf upward). For REGISTERED it is the 32-byte txid of the
+registration.
+
+Each output entry is an outpoint (32-byte txid, 4-byte index), followed for HD
+by the path suffix (account 4 bytes, change 4 bytes, index 4 bytes, each below
+$2^{31}$).
 
 Claims MUST NOT be included in blocks below $\mathsf{RecoverySwitchHeight}$.
 
-### HD anchors (anchorType = HD)
+### Checks common to all claims
 
-The reveal is $\mathsf{node} = (\mathsf{k}, \mathsf{c})$: the 32-byte private
-key and 32-byte chain code of the BIP 44 node at path m/44'/133'
-[^BIP32] [^BIP44], with $\mathsf{anchorMaterial} = \mathsf{k} \,||\, \mathsf{c}$.
+For a claim in a block at height $h$:
 
-Each claimed outpoint carries a path suffix
-$(\mathsf{account}', \mathsf{change}, \mathsf{index})$. For each, the
-validator MUST derive the child private key by BIP 32 private derivation from
-$\mathsf{node}$ along the suffix, compute the compressed SEC1 encoding of its
-public key, and check that the outpoint is an unspent P2PKH output whose
-public key hash equals $\mathsf{Hash160}$ of that encoding.
+1. Every claimed outpoint MUST refer to a transparent P2PKH or P2SH output
+   that was unspent at $\mathsf{RecoverySwitchHeight}$.
+2. The claim's fee is
+   $\mathsf{fee} = \mathsf{ClaimFeePerOutput} \cdot \mathsf{nOutputs} + \mathsf{ClaimFeePerByte} \cdot \mathsf{claimBundleSize}$.
+   It is fixed by consensus and is not a field of the claim. Let $V$ be the
+   sum of the claimed outputs' values. $V$ MUST be at least
+   $\mathsf{fee} + \mathsf{payAmount}$.
+3. The claim creates a P2PQ output to $\mathsf{dest}$ of value
+   $V - \mathsf{fee} - \mathsf{payAmount}$ and, if $\mathsf{payAmount} > 0$,
+   a P2PQ output of value $\mathsf{payAmount}$ to $\mathsf{payDest}$. Both
+   are landing outputs of the claim.
 
-### Preimage anchors (anchorType = PREIMAGE)
+### HD anchors (anchorType = 0x02)
 
-The reveal is a script element $\mathsf{s}$: either a public key encoding
-(for P2PKH), or a redeem script of the form `<pubkey> OP_CHECKSIG` or
-`OP_DUP OP_HASH160 <pkh> OP_EQUALVERIFY OP_CHECKSIG` (for P2SH).
-$\mathsf{anchorMaterial} = \mathsf{s}$.
+$\mathsf{anchorMaterial} = \mathsf{k} \,||\, \mathsf{c}$ is the BIP 32
+extended private key at the hardened path m/44'/133'. [^BIP32] [^BIP44]
+
+For each output entry with path suffix
+$(\mathsf{account}, \mathsf{change}, \mathsf{index})$, the validator MUST:
+
+1. derive, by BIP 32 private derivation (CKDpriv) from
+   $(\mathsf{k}, \mathsf{c})$, the key at child indices
+   $\mathsf{account} + 2^{31}$, then $\mathsf{change}$, then $\mathsf{index}$,
+   rejecting the claim if any step yields an invalid key;
+2. compute the 33-byte compressed SEC1 encoding $\mathsf{P}$ of that key's
+   public key;
+3. check that the outpoint is a P2PKH output with public key hash
+   $\mathsf{Hash160}(\mathsf{P})$.
+
+### Preimage anchors (anchorType = 0x03)
+
+$\mathsf{anchorMaterial} = \mathsf{s}$ is one of:
+
+1. a 33-byte compressed or 65-byte uncompressed SEC1 public key encoding, for
+   P2PKH outputs;
+2. a 35-byte redeem script `<33-byte push> OP_CHECKSIG` (P2SH-wrapped P2PK);
+3. a 25-byte redeem script `OP_DUP OP_HASH160 <20-byte push> OP_EQUALVERIFY OP_CHECKSIG`
+   (P2SH-wrapped P2PKH).
 
 The validator MUST check that:
 
-1. every claimed outpoint is an unspent P2PKH output with public key hash
-   $\mathsf{Hash160}(\mathsf{s})$, or an unspent P2SH output with script hash
-   $\mathsf{Hash160}(\mathsf{s})$;
-2. $\mathsf{s}$, and for a P2SH-P2PKH redeem script the public key it commits
-   to, is not a revealed script.
+1. every claimed outpoint is a P2PKH output with public key hash
+   $\mathsf{Hash160}(\mathsf{s})$ when $\mathsf{s}$ is a public key, or a
+   P2SH output with script hash $\mathsf{Hash160}(\mathsf{s})$ when
+   $\mathsf{s}$ is a redeem script;
+2. $\mathsf{s}$ is not a revealed script;
+3. for a P2SH-wrapped P2PK script, the public key it contains is not a revealed
+   script.
+
+For a P2SH-wrapped P2PKH script, the public key behind the inner hash is not
+checked. A holder who wants that key's secrecy to count is better served by
+registering.
 
 Redeem scripts of any other form, including multisig, MUST NOT be used as
 preimage anchors.
 
-### Registered anchors (anchorType = REGISTERED)
+### Registered anchors (anchorType = 0x52)
 
-The reveal is the txid of a type T registration together with
-$\mathsf{dest}$ and $\mathsf{salt}$. The validator MUST check that the
-registration was mined below $\mathsf{RecoverySwitchHeight}$, that its
-payload equals $\mathsf{H}_{\texttt{"ZcashRecov\_RegTr"}}(\mathsf{dest} \,||\, \mathsf{salt})$,
-and that each claimed outpoint's address is covered by the registration.
+The validator MUST check that:
 
-### Commitment depth and binding
+1. the referenced transaction is a type T registration mined below
+   $\mathsf{RecoverySwitchHeight}$;
+2. its payload equals $\mathsf{H}_{\texttt{"ZcashRecov\_RegTr"}}(\mathsf{dest} \,||\, \mathsf{salt})$;
+3. for each claimed outpoint, the referenced registration is the registration
+   of that outpoint's address.
 
-For HD and PREIMAGE claims, the validator MUST check that the referenced
-recovery commitment equals $\mathsf{C}(\mathsf{anchorType}, \mathsf{anchorMaterial}, \mathsf{dest}, \mathsf{salt})$
-and is at least $\mathsf{RecoveryCommitDepth}$ blocks below the claim.
+### Opening a commitment
 
-The earliest commitment for an anchor is the valid commitment with the lowest
-position among all commitments opened, by any claim, to that
-$(\mathsf{anchorType}, \mathsf{anchorMaterial})$. Every claim using an anchor
-MUST use the destination of its earliest commitment. For REGISTERED, the
-earliest registration covering an address fixes the destination for that
-address.
+For HD and PREIMAGE claims, the validator MUST check that:
 
-### Resolution between competing claims
+1. the referenced position holds a commitment item (or, for a rooted item, a
+   root that the given Merkle path connects to the leaf), whose value equals
+   $\mathsf{C}$ recomputed from $\mathsf{anchorType}$,
+   $\mathsf{anchorMaterial}$, $\mathsf{dest}$, $\mathsf{salt}$ and
+   $\mathsf{terms}$;
+2. the commitment's height is at most $h - \mathsf{RecoveryCommitDepth}$.
 
-Anchor strength is ordered HD > REGISTERED > PREIMAGE.
+### One anchor, one destination
 
-A claim for an outpoint that already has a pending claim, one whose output has
-not yet matured, is valid only if its anchor is stronger, or its anchor is of
-the same strength and its commitment or registration has a lower position. A
-valid superseding claim voids the pending claim's P2PQ output and creates its
-own, with a new dispute window. An outpoint whose claim has matured MUST NOT be
-claimed again.
+Validators keep a map $\mathsf{AnchorDestination}$ from key tags to
+$(\mathsf{position}, \mathsf{dest}, \mathsf{terms})$. For an HD or PREIMAGE
+claim with key tag $t$ and commitment position $p$:
+
+1. If $\mathsf{AnchorDestination}[t] = (p', d', \tau')$ with $p' < p$, the
+   claim MUST use $\mathsf{dest} = d'$ and $\mathsf{terms} = \tau'$.
+2. Otherwise, after the claim is applied,
+   $\mathsf{AnchorDestination}[t] = (p, \mathsf{dest}, \mathsf{terms})$.
+
+### Resolution between claims on the same output
+
+Anchor strength is ordered HD > REGISTERED > PREIMAGE. The position of a claim
+is the position of its commitment, or of its registration.
+
+Validators keep, for each claimed outpoint, its current claim: the anchor
+strength, the position, and the claim's landing outputs.
+
+1. If an outpoint has no current claim, the claim becomes its current claim.
+2. If an outpoint's current claim has matured (see below), the new claim MUST
+   be rejected.
+3. Otherwise the new claim MUST be rejected unless its anchor is stronger, or
+   of equal strength with a lower position. If it is accepted, the current
+   claim's landing outputs for that outpoint are voided and can never be
+   spent, and the new claim becomes the current claim.
+
+A claim's landing outputs mature, and can be spent, from height
+$h + \mathsf{RecoveryCommitDepth}$ for an HD claim, and from height
+$h + \mathsf{RecoveryDisputeWindow}$ for a PREIMAGE or REGISTERED claim, where
+$h$ is the claim's height.
+
+Landing outputs are created per claimed outpoint, so that voiding one
+outpoint's claim does not affect the others. The fee and payment are taken
+from the first outpoint's landing.
 
 ### Turnstile
 
-The sum of values claimed under this ZIP MUST NOT exceed the transparent chain
-value pool balance at $\mathsf{RecoverySwitchHeight}$. Claimed value leaves the
-transparent chain value pool and enters the P2PQ value pool.
+The sum of the values of all current claims MUST NOT exceed the transparent
+chain value pool balance at $\mathsf{RecoverySwitchHeight}$. Claimed value
+leaves the transparent chain value pool and enters the P2PQ value pool. A
+voided landing returns its value to the claimable total.
 
 ### Limits
 
-A block MUST NOT contain claims for more than $\mathsf{MaxClaimedOutputsPerBlock}$
-outpoints, or more than $\mathsf{MaxClaimBytesPerBlock}$ bytes of claim data.
+A block MUST NOT contain claims for more than
+$\mathsf{MaxClaimedOutputsPerBlock}$ outpoints, or more than
+$\mathsf{MaxClaimBytesPerBlock}$ bytes of claim bundles.
 
 ## Changes at the recovery switch
 
 From $\mathsf{RecoverySwitchHeight}$:
 
-1. A transparent input MUST NOT be spent by a script that evaluates an ECDSA
-   signature check (OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKMULTISIG,
-   OP_CHECKMULTISIGVERIFY).
-2. New transparent P2PKH and P2SH outputs MUST NOT be created.
+1. A transparent input MUST NOT be spent by a script whose evaluation executes
+   OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKMULTISIG or OP_CHECKMULTISIGVERIFY,
+   including inside a P2SH redeem script.
+2. Transparent outputs with nonzero value MUST NOT be created.
 3. Coinbase outputs MUST be P2PQ outputs.
 
 The disabling of the Sapling, Orchard and *Ironwood* protocols at the same
@@ -344,70 +474,161 @@ height, and recovery of shielded notes, are specified separately.
 This ZIP is deployed with $\mathsf{RecoverySwitchHeight}$ unset. It is set by:
 
 1. a later network upgrade that assigns it; or
-2. a canary: a transaction component containing a curve identifier and a
-   scalar $x$ such that $[x]\,\mathsf{G} = \mathsf{P_{canary}}$ for that
-   curve's standard generator $\mathsf{G}$ and a nothing-up-my-sleeve point
-   $\mathsf{P_{canary}}$ derived by hashing to the curve from the string
-   "Zcash quantum canary v1". When a block contains a valid canary,
-   $\mathsf{RecoverySwitchHeight}$ is that block's height plus one.
+2. a canary.
 
-The canary points, the curve identifiers, and an optional canary bounty
-pool are specified in a companion ZIP.
+A canary bundle contains a curve identifier (1 byte), a 32-byte scalar $x$ and
+a 32-byte P2PQ destination. It is valid if $[x]\,\mathsf{G} = \mathsf{P_{canary}}$,
+where $\mathsf{G}$ is the curve's standard generator and
+$\mathsf{P_{canary}}$ is obtained by hashing the ASCII string
+`Zcash quantum canary v1` to the curve. When a block contains a valid canary
+and $\mathsf{RecoverySwitchHeight}$ is unset,
+$\mathsf{RecoverySwitchHeight}$ becomes that block's height plus one.
+
+The curve identifiers, the hash to curve suites, and an optional canary bounty
+pool paid to the canary's destination are specified in a companion ZIP.
+
+
+# Security analysis
+
+This section states what each rule protects and under which assumption. The
+hash functions are modelled as random oracles that a quantum adversary may
+query in superposition. Every bound below is a generic search bound.
+
+## Assumptions
+
+1. A1. BLAKE2b-256, SHA-256, RIPEMD-160 and HMAC-SHA512 behave as random
+   oracles. Grover search for a preimage of an $n$-bit output costs about
+   $2^{n/2}$ quantum queries.
+2. A2. SLH-DSA-SHA2-128s is existentially unforgeable against quantum
+   adversaries.
+3. A3. Proof of work consensus holds: an adversary cannot rewrite more than
+   600 blocks.
+4. A4. The switch is set before the adversary has spent the outputs it wants.
+
+## Claims
+
+1. **HD theft.** Under A1 and A3, an adversary that does not know the node
+   m/44'/133' of a wallet cannot make an HD claim for that wallet's outputs,
+   except with negligible probability. The adversary may know every public
+   key, every extended public key at or below account level, and every
+   discrete logarithm. To succeed it must produce a node
+   $(\mathsf{k}', \mathsf{c}')$ and a path whose CKDpriv chain ends at a key
+   whose Hash160 matches. Each hardened step computes
+   $\mathsf{k}_{child} = \mathsf{k} + I_L(\mathsf{c}, 0 \,||\, \mathsf{k} \,||\, i)$,
+   so the input feeds the oracle that masks it, and each non-hardened step
+   does the same with $[\mathsf{k}]\mathsf{G}$ in place of $\mathsf{k}$.
+   Neither step can be inverted, and solving for a fixed point costs a
+   generic search over 256 bits. Matching an account node learnt from a leaked
+   extended public key needs a 512-bit HMAC-SHA512 output to hit both the key
+   and the chain code. The remaining route is a Hash160 second preimage, at
+   about $2^{80}$ quantum queries per target, which transparent addresses
+   already rely on.
+2. **Preimage theft.** Under A1, a PREIMAGE claim for an output succeeds for
+   an adversary only if it knows $\mathsf{s}$ or finds a Hash160 preimage. The
+   rule excluding revealed scripts removes every $\mathsf{s}$ visible on
+   chain. Knowledge of $\mathsf{s}$ from outside the chain (watch-only
+   exports, signed messages, extended public keys) is not prevented; the
+   dispute window lets an HD or REGISTERED anchor for the same output
+   supersede such a claim.
+3. **Registration theft.** A registration is accepted only if its inputs pass
+   script validation when mined. So before the adversary can compute discrete
+   logarithms, only the holder can register an address. The earliest
+   registration wins, so a holder who registered before the adversary existed
+   cannot be displaced. HD anchors supersede registrations, because a
+   discrete-logarithm-breaking adversary can forge registrations for revealed
+   addresses that were never registered, but cannot forge HD anchors.
+4. **Front running.** Under A1 and A3, an adversary that learns an anchor from
+   a claim in the mempool cannot redirect the funds. Any commitment it makes
+   is at least $\mathsf{RecoveryCommitDepth}$ blocks younger than the claim's
+   commitment, which is already buried below the rollback limit. One anchor,
+   one destination binds every later claim under the anchor, including for
+   outputs the first claim did not list, to the first claim's destination and
+   terms. Binding rests on the collision resistance of BLAKE2b-256 (about
+   $2^{85}$ quantum queries with BHT); hiding rests on the 256-bit salt.
+5. **Malleation.** A claim carries no signature. Every field that decides
+   where value goes ($\mathsf{dest}$, $\mathsf{payDest}$, $\mathsf{payAmount}$)
+   is fixed by the commitment, or by the registration. The fee is fixed by
+   consensus. A relayer can drop outpoints from a claim, which only delays
+   them: they remain claimable to the same destination. It can add outpoints
+   under the same anchor, which pays them to the same destination.
+6. **Inflation and double recovery.** Each outpoint has at most one current
+   claim. Voided landings can never be spent. The turnstile bounds the total.
+   Transparent outputs carry public values, so no claim can open an output to
+   a larger value.
+7. **Grinding commitments.** A commitment that no one can open costs its
+   poster a fee or a stamp and has no effect.
+
+## What remains open
+
+1. Outputs of non-HD wallets whose keys are revealed, if never registered.
+2. PREIMAGE claims for keys that leaked off chain, against holders who have
+   neither an HD anchor nor a registration. The holder and the adversary race,
+   and the earlier commitment wins.
+3. Everything the adversary did before the switch.
 
 
 # Rationale
 
 ## Why commit, delay, reveal
 
-Commit, delay, reveal is an established way to authorize with hashes alone
-(Bonneau and Miller, Fawkescoin, 2014). [^Fawkescoin] The delay is a global
-constant: a delay chosen per claim would let an adversary that can briefly
-reorganize the chain pick a short one.
+Commit, delay, reveal is an established way to authorize with hash functions
+alone (Bonneau and Miller, Fawkescoin, 2014). [^Fawkescoin] It lets these rules
+be written, implemented and deployed without waiting for a post-quantum proof
+system. The delay is a global constant: a delay chosen per claim would let an
+adversary that can briefly reorganize the chain choose a short one.
 
-After the switch, a reveal is safe from theft only if the adversary cannot
-produce the same anchor, and safe from front running only if an earlier
-commitment fixes the destination. Committing first and revealing at least
-$\mathsf{RecoveryCommitDepth}$ blocks later achieves both with hash functions
-alone. This lets the transparent recovery rules be written, implemented and
-deployed without waiting for a post-quantum proof system.
+## Why the fee is fixed by consensus
+
+An open claim reveals its anchor, so anyone can rebuild a valid claim from it.
+If the fee were a field of the claim, a miner could raise it and keep most of
+the value. A fee fixed by consensus, together with payment terms fixed in the
+commitment, leaves nothing for a relayer or miner to change. Aggregators who
+post commitments for holders without post-quantum funds are paid through
+$\mathsf{terms}$.
 
 ## Why m/44'/133'
 
 Account-level extended public keys are commonly exported for watch-only use,
-and every unified full viewing key with a transparent P2PKH component
-contains one. [^zip-0316]
-With discrete logarithms, an adversary holding one can derive the account's
-private keys. The coin type node is one hardened step above every account,
-so no public data derived below it reveals it. It is specific to Zcash, so
-revealing it exposes no keys for other coin types derived from the same seed.
-The seed itself is never revealed: it would expose shielded keys and keys for
-other chains.
+and every unified full viewing key with a transparent P2PKH component contains
+one. [^zip-0316] With discrete logarithms, an adversary holding one can derive
+the account's private keys. The coin type node is one hardened step above
+every account, so no public data derived below it reveals it. It is specific
+to Zcash, so revealing it exposes no keys for other coin types derived from the
+same seed. The seed is never revealed: it would expose shielded keys and keys
+for other chains. Every HD scheme in current Zcash wallets derives transparent
+keys under m/44'/133', including zcashd from 4.7.0 at
+m/44'/133'/0x7FFFFFFF'/{0,1}/index for its legacy account, and the ZIP 320
+ephemeral scope 2 used by librustzcash.
 
 ## Why preimage anchors exclude revealed scripts and multisig
 
-A key or script that is already public gives no evidence of ownership. Any
+A key or script that is already public gives no evidence of ownership. Every
 cosigner of a multisig knows the full redeem script, so revealing it would let
-a single cosigner take the funds. Multisig holders register instead. A type T
-registration is authenticated by the multisig itself, when that was still
-secure.
+one cosigner take the funds. Multisig holders register instead, authenticated
+by the multisig itself while that was still secure.
 
 ## Why HD outranks registration
 
-A registration is authenticated by an ECDSA spend. If an adversary could break
-discrete logarithms before the switch, it could create registrations for
-other people's revealed addresses. An HD anchor cannot be forged in that
-case. So when an HD claim and a registered claim compete, the HD claim wins.
-Among registrations, the earliest wins, which protects holders who register
-early.
+See item 3 of [Claims](#claims-1).
+
+## Per outpoint landings
+
+A competing claim may supersede one outpoint of a claim and not another.
+Separate landings per outpoint let validators void exactly what was
+superseded.
 
 ## The private form
 
 zips#1302 scopes a zero-knowledge proof of knowledge of the ECDSA private key
 behind a P2PKH or P2SH-wrapped key. The same proof can replace a PREIMAGE
-reveal, and an analogous proof of knowledge of a seed and BIP 32 path can
-replace an HD reveal. In either case no commitment or delay is needed, because
-nothing is revealed that could be front run. That form needs a post-quantum
-knowledge-sound proof system and is left to a later ZIP.
+reveal. An analogous proof of knowledge of a seed and BIP 32 path can replace
+an HD reveal, and it hides the seed and the coin type node. Either needs no
+commitment or delay, because nothing is revealed that could be front run. To
+keep one anchor, one destination working across both forms, the proof's public
+output includes the anchor's key tag. Once an anchor has been revealed in the
+open, anyone can prove knowledge of it, so a private claim under a revealed
+anchor must use that anchor's destination. The private form needs a
+post-quantum knowledge-sound proof system and is left to a later ZIP.
 
 ## Grover
 
@@ -417,29 +638,37 @@ Transparent addresses already rely on that, and this ZIP does not lower it.
 
 # Deployment
 
-1. The registration format can be used from publication of this ZIP. Wallets
-   and custodians SHOULD register addresses whose keys have been revealed, or
-   move their funds to the *Ironwood pool*.
+1. The registration format can be used from the publication of this ZIP.
+   Wallets and custodians SHOULD register addresses whose keys have been
+   revealed, or move their funds to the *Ironwood pool*.
 2. The rest of this ZIP is proposed for deployment, dormant, in a network
    upgrade that adopts the extensible transaction format. [^zip-0248]
    Commitments and canaries are active from that upgrade. Claims and the
    changes at the switch apply from $\mathsf{RecoverySwitchHeight}$.
+3. Nodes SHOULD run a regtest drill of the switch in their test suites, so
+   that rules which are dormant on Mainnet are exercised continuously.
 
 
 # Reference implementation
 
-A prototype of the rules in this ZIP, with test vectors, is in this repository.
+The `zcash-recovery` and `recovery-lab` crates in this repository implement
+these rules on a local test chain, with an adversary that is given every
+discrete logarithm, and publish test vectors in `vectors/recovery-vectors.json`.
 
 
 # Open issues
 
-1. Final values of the constants and of $\mathsf{StampTarget}$.
+1. Final values of the constants, including $\mathsf{StampTarget}$ and the
+   claim fee.
 2. Whether PREIMAGE anchors should be enabled, given the risk of public keys
    leaking off chain.
-3. Encodings of the commitment, claim and P2PQ bundles under ZIP 248.
-4. Fees for claims by holders with no other spendable funds.
-5. Uncompressed public key encodings for very old keys.
-6. Interaction with the lockbox and funding stream recipients.
+3. The ZIP 248 bundle registrations, value balance entries and signature
+   digest contributions for the P2PQ, commitment, claim and canary bundles.
+4. How validators maintain the set of revealed scripts: a full index, or a
+   sorted Merkle set fixed at the switch height.
+5. Lockbox and funding stream recipients.
+6. Whether a finite claim period should end recovery, with unclaimed value
+   sent to the Network Sustainability Mechanism.
 
 
 # References

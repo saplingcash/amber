@@ -9,7 +9,7 @@ use recovery_lab::scenario::{Landing, World, LAB_PARAMS, ZEC};
 use zcash_recovery::ironwood::check_opening;
 use zcash_recovery::p2pq;
 use zcash_recovery::transparent::{check_hd, HdPath, Script, HARDENED};
-use zcash_recovery::Anchor;
+use zcash_recovery::{Anchor, Terms};
 
 fn zec(v: u64) -> String {
     format!("{}.{:08} ZEC", v / ZEC, v % ZEC)
@@ -47,7 +47,7 @@ fn claim_tx(
         dest,
         salt,
         items,
-        fee: 10_000,
+        terms: Terms::NONE,
     })
 }
 
@@ -202,7 +202,7 @@ fn main() {
         dest,
         salt,
         items: vec![ClaimItem::Transparent { outpoint: w.dave.1 }],
-        fee: 10_000,
+        terms: Terms::NONE,
     });
     assert!(w.lab.mine_with(vec![], vec![tx]).is_empty());
     step(

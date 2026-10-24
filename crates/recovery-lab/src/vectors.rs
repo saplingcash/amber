@@ -18,7 +18,7 @@ pub fn all() -> Value {
     let mut rng = DetRng::new("zcash-recovery test vectors v1");
 
     let mut commitments = vec![];
-    let anchors = vec![
+    let anchors = [
         Anchor::IronwoodSk(rng.bytes32()),
         Anchor::TransparentHd {
             key: rng.bytes32(),
@@ -26,15 +26,24 @@ pub fn all() -> Value {
         },
         Anchor::TransparentPreimage(rng.bytes(33)),
     ];
-    for a in &anchors {
+    for (k, a) in anchors.iter().enumerate() {
         let dest = rng.bytes32();
         let salt = rng.bytes32();
+        let terms = if k == 1 {
+            zcash_recovery::Terms {
+                pay_dest: rng.bytes32(),
+                pay_amount: 12_345,
+            }
+        } else {
+            zcash_recovery::Terms::NONE
+        };
         commitments.push(json!({
             "anchor_type": a.type_byte(),
             "anchor_material": hex::encode(a.material()),
             "dest": hex::encode(dest),
             "salt": hex::encode(salt),
-            "commitment": hex::encode(a.commitment(&dest, &salt)),
+            "terms": hex::encode(terms.bytes()),
+            "commitment": hex::encode(a.commitment(&dest, &salt, &terms)),
             "key_tag": hex::encode(a.key_tag()),
         }));
     }

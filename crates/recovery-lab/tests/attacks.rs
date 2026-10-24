@@ -10,7 +10,7 @@ use recovery_lab::wallet::TransparentKey;
 use zcash_recovery::canary::CanaryCurve;
 use zcash_recovery::registry::{transparent_payload, Registration};
 use zcash_recovery::transparent::{ExtendedPrivateKey, HARDENED};
-use zcash_recovery::{Anchor, Params};
+use zcash_recovery::{Anchor, Params, Terms};
 
 fn commit_and_wait(w: &mut World, anchor: &Anchor, dest: [u8; 32]) -> ([u8; 32], Position) {
     let (tx, salt) = w.commit(anchor, dest);
@@ -40,7 +40,7 @@ fn claim(
         dest,
         salt,
         items,
-        fee: 10_000,
+        terms: Terms::NONE,
     })
 }
 
@@ -111,7 +111,7 @@ fn honest_holders_recover_everything_recoverable() {
         dest,
         salt,
         items: vec![ClaimItem::Transparent { outpoint: w.dave.1 }],
-        fee: 10_000,
+        terms: Terms::NONE,
     });
     assert!(w.lab.mine_with(vec![], vec![tx]).is_empty());
 
@@ -128,9 +128,9 @@ fn honest_holders_recover_everything_recoverable() {
         .collect();
     let total: u64 = landings.iter().map(|l| l.2).sum();
     let a = w.amounts;
-    let expected =
-        a.alice[0] + a.alice[1] + a.bob[0] + a.bob[1] + a.carol + a.dave + a.bounty - 4 * 10_000;
-    assert_eq!(total, expected);
+    let gross = a.alice[0] + a.alice[1] + a.bob[0] + a.bob[1] + a.carol + a.dave + a.bounty;
+    assert_eq!(total + s.claim_fees, gross);
+    assert!(s.claim_fees > 0);
 
     let (op, _, value) = *landings
         .iter()
@@ -273,9 +273,10 @@ fn a_shallow_reorg_does_not_help_a_front_runner() {
         tx: i,
         item: 0,
     };
-    let r = w
-        .lab
-        .mine_with(vec![], vec![claim(anchor, cpos, thief, csalt, items), tx]);
+    let r = w.lab.mine_with(
+        vec![],
+        vec![claim(anchor, cpos, thief, csalt, items), tx.clone()],
+    );
     rejected_with(r, "not deep enough");
     // Alice's claim, re-included, landed in the same block.
     let paid: u64 = w
@@ -288,7 +289,11 @@ fn a_shallow_reorg_does_not_help_a_front_runner() {
             _ => None,
         })
         .sum();
-    assert_eq!(paid, w.amounts.alice[0] + w.amounts.alice[1] - 10_000);
+    let Tx::Claim(c) = &tx else { panic!() };
+    assert_eq!(
+        paid,
+        w.amounts.alice[0] + w.amounts.alice[1] - c.fee(&LAB_PARAMS)
+    );
 }
 
 #[test]
@@ -360,7 +365,9 @@ fn a_leaked_viewing_key_gives_only_a_weak_claim_that_the_holder_overrides() {
             .sum()
     };
     assert_eq!(to(thief), 0);
-    assert_eq!(to(w.bob_landing.dest), w.amounts.bob[1] - 10_000);
+    // Bob receives the coin minus both claim fees: the weak claim's fee went
+    // to its miner and cannot be voided, so the coin bears it.
+    assert_eq!(to(w.bob_landing.dest) + s.claim_fees, w.amounts.bob[1]);
 }
 
 #[test]
@@ -452,7 +459,7 @@ fn a_later_forged_registration_loses_to_the_holders_earlier_one() {
         dest: thief_landing.dest,
         salt: thief_salt,
         items: vec![ClaimItem::Transparent { outpoint: w.dave.1 }],
-        fee: 10_000,
+        terms: Terms::NONE,
     });
     let r = w.lab.mine_with(vec![], vec![tx]);
     rejected_with(r, "an earlier registration covers this address");
@@ -638,4 +645,101 @@ fn hd_anchor_node_is_m_44h_133h() {
         .derive(&[44 | HARDENED, 133 | HARDENED])
         .unwrap();
     assert_eq!(direct, w.bob.coin_node);
+}
+
+#[test]
+fn claims_cannot_be_malleated_and_payment_terms_are_bound() {
+    let mut w = World::after_switch(LAB_PARAMS);
+    let anchor = Anchor::IronwoodSk(w.alice.sk);
+    let dest = w.alice_landing.dest;
+    let aggregator = Landing::new(&mut w.rng).dest;
+    let terms = Terms {
+        pay_dest: aggregator,
+        pay_amount: 20_000,
+    };
+    let salt = w.rng.bytes32();
+    let ctx = Tx::Commit {
+        commitments: vec![anchor.commitment(&dest, &salt, &terms)],
+    };
+    let ctxid = ctx.txid();
+    assert!(w.lab.mine_with(vec![], vec![ctx]).is_empty());
+    let (h, i) = w.lab.find(&ctxid).unwrap();
+    let pos = Position {
+        height: h,
+        tx: i,
+        item: 0,
+    };
+    w.lab.mine_empty(LAB_PARAMS.commit_depth);
+    let honest = Claim {
+        anchor: ClaimAnchor::Open {
+            anchor: anchor.clone(),
+            commitment: pos,
+        },
+        dest,
+        salt,
+        terms,
+        items: vec![ClaimItem::Ironwood(w.alice_notes[0].opening.clone())],
+    };
+
+    // A relayer or miner who changes the destination or the payment no longer
+    // opens the commitment.
+    let thief = Landing::new(&mut w.rng).dest;
+    for bad in [
+        Claim {
+            dest: thief,
+            ..honest.clone()
+        },
+        Claim {
+            terms: Terms {
+                pay_dest: thief,
+                ..terms
+            },
+            ..honest.clone()
+        },
+        Claim {
+            terms: Terms {
+                pay_amount: 9 * ZEC,
+                ..terms
+            },
+            ..honest.clone()
+        },
+    ] {
+        let r = w.lab.mine_with(vec![], vec![Tx::Claim(bad)]);
+        rejected_with(r, "commitment not found");
+    }
+
+    // The honest claim pays the aggregator exactly its terms, and the fee is
+    // fixed by consensus.
+    assert!(w
+        .lab
+        .mine_with(vec![], vec![Tx::Claim(honest.clone())])
+        .is_empty());
+    let s = w.lab.state();
+    let to = |d: [u8; 32]| -> u64 {
+        s.utxos
+            .values()
+            .filter_map(|o| match o {
+                TxOut::P2pq { dest, value, .. } if *dest == d => Some(*value),
+                _ => None,
+            })
+            .sum()
+    };
+    assert_eq!(to(aggregator), 20_000);
+    assert_eq!(
+        to(dest),
+        w.amounts.alice[0] - 20_000 - honest.fee(&LAB_PARAMS)
+    );
+
+    // A later claim under the same anchor for the other note, with a fresh
+    // commitment to another destination, is bound to the first destination.
+    let (salt2, pos2) = commit_and_wait(&mut w, &anchor, thief);
+    let late = claim(
+        anchor,
+        pos2,
+        thief,
+        salt2,
+        vec![ClaimItem::Ironwood(w.alice_notes[1].opening.clone())],
+    );
+    let r = w.lab.mine_with(vec![], vec![late]);
+    rejected_with(r, "earlier commitment fixes this anchor's destination");
 }
