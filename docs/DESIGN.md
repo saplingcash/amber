@@ -135,7 +135,12 @@ Validators recompute C, check its depth, and run the anchor specific checks in s
 
 ### 5.4 Pending outputs and the dispute window
 
-A claim's landing outputs mature after `RecoveryDisputeWindow` blocks. Proposed: 103,680 blocks (30 days at 25 seconds). During the window, a competing valid claim for the same funds supersedes the pending claim if:
+A claim's landing outputs mature after a window that depends on the claim's anchor class:
+
+1. Class S claims mature after `RecoveryCommitDepth` blocks. Only the holder can produce a class S anchor, so the only possible competitor is the holder's own earlier commitment.
+2. Class R and class P claims mature after `RecoveryDisputeWindow` blocks. Proposed: 103,680 blocks (30 days at 25 seconds).
+
+During the window, a competing valid claim for the same funds supersedes the pending claim if:
 
 1. its anchor class is stronger (S beats R beats P), or
 2. the class is the same and its commitment is earlier (lower height, then lower index).
@@ -335,6 +340,8 @@ Per block caps (proposed, to be set from measurements): at most 2,000 claimed no
 6. Canary point generation details, and whether the bounty pool needs a cap.
 7. Post switch fee policy for claims made by holders with no other funds.
 8. Lockbox and funding stream keys.
+9. Claims beyond a turnstile. If value was counterfeited in a pool before the switch, valid claims for that pool could add up to more than its balance. First come, first served would let a counterfeiter who claims early take value from honest holders who claim late. The alternative is a claim period followed by pro rata settlement. That is fairer, but it delays everyone. This matters most for Ironwood, which holds most shielded value.
+10. The revealed script index needed for class P. Validators must know every public key and script revealed before the switch. That is a large index; a sorted Merkle set built at the switch height would bound it.
 
 ## References
 

@@ -245,7 +245,9 @@ A transparent claim contains:
 
 A claim creates one P2PQ output to $\mathsf{dest}$ with value equal to the sum
 of the claimed outpoints' values minus $\mathsf{fee}$. That output MUST NOT be
-spent until $\mathsf{RecoveryDisputeWindow}$ blocks after the claim's height.
+spent until its maturity: $\mathsf{RecoveryCommitDepth}$ blocks after the
+claim's height for an HD claim, and $\mathsf{RecoveryDisputeWindow}$ blocks
+after the claim's height for a PREIMAGE or REGISTERED claim.
 
 Claims MUST NOT be included in blocks below $\mathsf{RecoverySwitchHeight}$.
 
