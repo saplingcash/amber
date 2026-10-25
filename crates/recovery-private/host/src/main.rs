@@ -17,20 +17,30 @@
 //! `cargo run --release -p recovery-private -- aggregate <N>` proves one
 //! receipt for the first N of them.
 //!
+//! Cycle costs of each step of the Ironwood statement, on the executor, with
+//! no proof: `cargo run --release -p recovery-private -- cost <notes>`.
+//!
+//! Every run prints the guests' image ids first, and every real run keeps
+//! its receipts in `RECOVERY_RECEIPT_DIR` (default `receipts`), so a
+//! measurement can always be tied to a build. `RECOVERY_KEEP_RECEIPTS=0`
+//! turns keeping off. `aggregate` reads the receipts that `inner` kept.
+//!
 //! `RECOVERY_SEGMENT_PO2` (optional, 16 to 22) sets the segment size, to
-//! lower the prover's memory use. `RECOVERY_RECEIPT_DIR` (default `receipts`)
-//! is where `inner` saves receipts and `aggregate` reads them.
+//! lower the prover's memory use.
 
 use std::time::Instant;
 
 use recovery_lab::rng::DetRng;
 use recovery_lab::wallet::{HdWallet, IronwoodWallet};
 use recovery_methods::{
-    AGGREGATE_ELF, AGGREGATE_ID, IRONWOOD_ELF, IRONWOOD_ID, SEED_ELF, SEED_ID, TRANSPARENT_KEY_ELF,
-    TRANSPARENT_KEY_ID,
+    AGGREGATE_ELF, AGGREGATE_ID, IRONWOOD_COST_ELF, IRONWOOD_ELF, IRONWOOD_ID, SEED_ELF, SEED_ID,
+    TRANSPARENT_KEY_ELF, TRANSPARENT_KEY_ID,
 };
 use recovery_private_types::*;
-use risc0_zkvm::{default_prover, ExecutorEnv, InnerReceipt, ProverOpts, Receipt};
+use risc0_zkvm::sha::Digestible;
+use risc0_zkvm::{
+    default_executor, default_prover, ExecutorEnv, InnerReceipt, ProverOpts, Receipt,
+};
 use serde::{de::DeserializeOwned, Serialize};
 use zcash_recovery::hash::{hash160, ironwood_leaf, merkle_path, merkle_root};
 use zcash_recovery::ironwood::check_opening;
@@ -109,7 +119,19 @@ fn prove_with<I: Serialize, O: DeserializeOwned>(
     receipt.verify(id).expect("receipt verifies");
     let verify_ms = t.elapsed().as_secs_f64() * 1000.0;
     let out: O = receipt.journal.decode().expect("journal");
-    let receipt_bytes = bincode::serialize(&receipt).expect("serialize").len();
+    let bytes = bincode::serialize(&receipt).expect("serialize");
+    let receipt_bytes = bytes.len();
+    if real && keep_receipts() {
+        let dir = receipt_dir();
+        std::fs::create_dir_all(&dir).expect("receipt directory");
+        let file = dir.join(format!(
+            "{}-{}.bin",
+            name.replace(' ', "-"),
+            receipt.claim().expect("claim").digest()
+        ));
+        std::fs::write(&file, &bytes).expect("keep receipt");
+        println!("kept {}", file.display());
+    }
     (
         out,
         receipt,
@@ -220,6 +242,88 @@ fn ironwood(rng: &mut DetRng, real: bool) -> Report {
     assert!(out.senior && out.senior_boundary == 900);
     assert_eq!(out.key_tag, Anchor::IronwoodSk(w.sk).key_tag());
     r
+}
+
+fn keep_receipts() -> bool {
+    std::env::var("RECOVERY_KEEP_RECEIPTS")
+        .map(|v| v != "0")
+        .unwrap_or(true)
+}
+
+/// Cycles of each step of the Ironwood statement for `n` notes of one key,
+/// and of the options for narrowing what a private claim reveals.
+fn cost(n: usize) {
+    let mut rng = DetRng::new("zcash-recovery cost v1");
+    let w = IronwoodWallet::new(&mut rng);
+    let depth = 32u32;
+    let notes: Vec<_> = (0..n)
+        .map(|i| {
+            let note = w.receive(&mut rng, i as u32, i % 2 == 1, 1_000 + i as u64);
+            let o = note.opening;
+            let siblings: Vec<[u8; 32]> = (0..depth).map(|_| rng.bytes32()).collect();
+            (
+                o.diversifier,
+                o.internal,
+                o.value,
+                o.rho,
+                o.rseed,
+                i as u32,
+                siblings,
+            )
+        })
+        .collect();
+    let mut builder = ExecutorEnv::builder();
+    builder.write(&(w.sk, notes.clone(), depth)).expect("write");
+    let env = builder.build().expect("env");
+    let info = default_executor()
+        .execute(env, IRONWOOD_COST_ELF)
+        .expect("execute");
+    type Out = (
+        Vec<(u32, u64)>,
+        Vec<([u8; 32], [u8; 32])>,
+        [u8; 32],
+        [u8; 32],
+    );
+    let (marks, roots, tag, _fresh): Out = info.journal.decode().expect("journal");
+    // The guest's nullifiers equal the open checks'.
+    for (i, (_, nf)) in roots.iter().enumerate() {
+        let (d, internal, value, rho, rseed, _, _) = &notes[i];
+        let o = zcash_recovery::ironwood::IronwoodOpening {
+            diversifier: *d,
+            internal: *internal,
+            value: *value,
+            rho: *rho,
+            rseed: *rseed,
+        };
+        assert_eq!(*nf, check_opening(&w.sk, &o).unwrap().nf);
+    }
+    assert_eq!(tag, Anchor::IronwoodSk(w.sk).key_tag());
+    let mut sums = [0u64; 10];
+    for pair in marks.windows(2) {
+        sums[pair[1].0 as usize] += pair[1].1 - pair[0].1;
+    }
+    let per = |s: usize| sums[s] / n as u64;
+    println!("Ironwood statement cycles, executor only, {n} notes of one key (user cycles, before padding):");
+    println!("  per key:  spending key to ak, nk, rivk  {:>12}", sums[1]);
+    println!("            ivk for both scopes           {:>12}", sums[2]);
+    println!("            deterministic key tag         {:>12}", sums[7]);
+    println!("  per note: pk_d = [ivk] g_d               {:>12}", per(3));
+    println!("            rcm and NoteCommit             {:>12}", per(4));
+    println!("            nullifier                      {:>12}", per(5));
+    println!(
+        "            leaf and depth {depth} path         {:>12}",
+        per(6)
+    );
+    println!(
+        "  options:  value commitment, per note     {:>12}",
+        sums[8] / n as u64
+    );
+    println!("            fresh tag and non membership   {:>12}", sums[9]);
+    println!(
+        "  total user cycles {:>12}; segments {}",
+        marks.last().unwrap().1,
+        info.segments.len()
+    );
 }
 
 fn receipt_dir() -> std::path::PathBuf {
@@ -342,7 +446,7 @@ fn main() {
         eprintln!("ERROR: `dev` makes fake receipts and needs RISC0_DEV_MODE=1.");
         std::process::exit(2);
     }
-    let usage = "usage: recovery-private <transparent-key | seed | ironwood | all | dev | inner N | aggregate N>";
+    let usage = "usage: recovery-private <transparent-key | seed | ironwood | all | dev | inner N | aggregate N | cost N>";
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(0);
@@ -351,8 +455,16 @@ fn main() {
         ("seed", SEED_ID),
         ("ironwood", IRONWOOD_ID),
         ("aggregate", AGGREGATE_ID),
+        (
+            "ironwood_cost (measurement only)",
+            recovery_methods::IRONWOOD_COST_ID,
+        ),
     ] {
         println!("image id {name}: {}", risc0_zkvm::sha::Digest::from(id));
+    }
+    if which == "cost" {
+        cost(count.unwrap_or(1).max(1));
+        return;
     }
     if which == "inner" || which == "aggregate" {
         let n = match count {

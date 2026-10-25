@@ -24,6 +24,10 @@ path = "src/bin/ironwood.rs"
 name = "aggregate"
 path = "src/bin/aggregate.rs"
 
+[[bin]]
+name = "ironwood_cost"
+path = "src/bin/ironwood_cost.rs"
+
 [dependencies]
 risc0-zkvm = { version = "3.0.6", default-features = false, features = ["std", "getrandom"] }
 recovery-private-types = { path = "../../types" }
