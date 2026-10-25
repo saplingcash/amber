@@ -20,6 +20,7 @@ Status: research draft. Nothing here is deployed or endorsed by any Zcash organi
 | Path | What it is |
 |---|---|
 | [docs/DESIGN.md](docs/DESIGN.md) | The full design: threat model, anchors, claims, registry, triggers, landing, security and costs |
+| [docs/ZIP2005-OUTLINE.md](docs/ZIP2005-OUTLINE.md) | ZIP 2005's Recovery Protocol outline, line by line: how each line is met, where this goes further, and where it differs |
 | [zips/draft-transparent-quantum-recovery.md](zips/draft-transparent-quantum-recovery.md) | A draft ZIP for transparent recovery, proposed as text for the reserved ZIP 2007 |
 | [crates/zcash-recovery](crates/zcash-recovery) | The stateless checks: commitments and key tags, Ironwood and transparent anchor checks, the registry format, SLH-DSA landing outputs, the canary |
 | [crates/recovery-lab](crates/recovery-lab) | A local test chain that applies the rules, a scenario with five holders, an adversary that can compute discrete logarithms, and a demo |

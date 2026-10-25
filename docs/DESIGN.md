@@ -296,7 +296,7 @@ Private claims hide the witness, so nobody can front run them. They need no comm
 The prototype in crates/recovery-private carries all three statements on RISC Zero 3.0.6 succinct receipts, and docs/RESULTS.md has the measurements. Three findings shape the design:
 
 1. **Size.** A succinct receipt is about 224 KB whatever the statement, and verifies in about 10 ms. At that size only two private claims would fit under the 500 KB per block cap on claim data. Private claims are therefore aggregated: one receipt proves many claims at once, and the cost per claim falls toward the size of its journal (about 100 to 150 bytes). The aggregate guest verifies each claim's receipt inside the zkVM, and the prover resolves those verifications by hash based recursion (RISC Zero's lift, join and resolve) into one succinct receipt. The aggregate MUST stay post quantum: wrapping receipts in Groth16 or any other pairing based SNARK would shrink them to a few hundred bytes, but a discrete logarithm adversary could forge such proofs, which would defeat a recovery protocol built for after the break. Anyone can aggregate, since aggregation needs only the claims' receipts, not their witnesses. AGGREGATION_COST
-2. **Proving cost.** The transparent statements take about 3.7M and 11.5M cycles. The Ironwood statement takes about 118M cycles, IRONWOOD_COST. Almost all of it is Pallas arithmetic (the scalar multiplications and Sinsemilla) done in software, because the zkVM has no Pallas accelerator. A holder proves once per claim, so the cost is borne off chain.
+2. **Proving cost.** The transparent statements take about 3.7M and 11.5M cycles. The Ironwood statement takes about 118M cycles: 7 h 43 min to prove on 4 CPU cores, with every statement verifying in about 10 ms. Almost all of it is Pallas arithmetic (the scalar multiplications and Sinsemilla) done in software, because the zkVM has no Pallas accelerator. A holder proves once per claim, so the cost is borne off chain.
 3. **Statement fit.** Each journal matched the open check on the same data, so the private tier enforces the same rules as the open tier, plus one public bit (senior or not) for settlement.
 
 ## 8. Landing: pay to post quantum key hash
@@ -395,6 +395,8 @@ ZIP 2005 (status Proposed, deployed with the Ironwood pool in NU6.3) describes i
 | A RedDSA signature under ak is still required, to keep FROST thresholds while discrete logarithms are hard | Adopted for qsk claims (6.2); not needed for sk claims in the open tier |
 | Legacy Orchard, Sapling, Sprout and OrchardZSA are switched off, and their remaining funds become "permanently unspendable" | One switch for every elliptic curve protocol (9), with recovery paths beyond Ironwood, listed below |
 
+[ZIP2005-OUTLINE.md](ZIP2005-OUTLINE.md) takes the outline line by line, including ZIP 2005's requirements and security analysis, and lists where this design differs: a private Ironwood claim reveals its value and a senior bit for settlement, and a key tag that links private claims of one key.
+
 Where this design goes further than the outline:
 
 1. **Safety now, privacy later.** Every check can run in the open with hashes alone, so recovery does not wait on the choice of a post quantum proof system.
@@ -438,6 +440,7 @@ For review by protocol cryptographers:
 7. Canary suites for Jubjub and BLS12-381.
 8. Aggregation of private claims (section 7): a receipt is about 224 KB, so private claims should be aggregated, many per receipt, or given their own byte budget per block.
 9. Binding proof of work stamps to a recent block hash, so they cannot be stockpiled (section 5.6).
+10. The privacy cost of the key tag: it links private claims of one key, where ZIP 2005 randomizes rk. It is what keeps one anchor to one destination across the open and private tiers.
 
 For the community:
 
