@@ -293,6 +293,18 @@ Every private claim publishes the same key tag as its open counterpart, `BLAKE2b
 
 Private claims hide the witness, so nobody can front run them. They need no commitment and no delay. They are still subject to the dispute window against stronger classes. The proof system should be chosen together with the teams working on post quantum Zcash, and the statements above are written so that any knowledge sound hash based system can carry them. ZIP 2005 prices the Ironwood statement at 7 BLAKE2b compressions, two Sinsemilla commitments, two Pallas scalar multiplications and a Merkle path.
 
+Rules for private claims under one key:
+
+1. **One destination per key.** Every claim under a key tag, open or private, goes to the destination and terms fixed by the earliest commitment or private claim under that tag. A claim to another destination is rejected. If an earlier one is mined after a later one (a private claim placed before the open claim whose commitment precedes it), the later claim's pending notes are voided before settlement.
+2. **One claim per key by default.** A wallet claims all of a key's notes in one private claim, so there is nothing to link across claims. The set of notes is fixed at the switch, because Ironwood outputs are off from then on, so a full scan to the switch height finds every note. A note that was still unconfirmed at the switch never existed: the spend that would have made it is invalid after the switch, so its value stays with the sender's note.
+3. **Late found notes.** A note found later, for example by a slower scan, is claimed in a further claim under the same key. It must use the same destination, and it reveals only that the note belongs to the holder who already claimed. In the first claim window it settles with the others; after it, in the epoch it lands in, from what is left (section 5.7).
+4. **No double claims.** Nullifiers already stop a note from being claimed twice, in either tier. The key tag is not needed for that. It is needed for rule 1.
+
+Test cases for these rules (lab, crates/recovery-lab/tests/attacks.rs):
+
+1. `a_late_found_note_joins_its_keys_private_claim_at_the_same_destination`: a second private claim under the same key to the same destination is accepted and both settle together; to another destination it is rejected; a note already claimed is rejected.
+2. `a_private_claim_cannot_race_an_open_reveal_for_a_note_it_left_out`: after an open reveal of sk covering one note, a private claim for the other note to another destination is voided if mined first and rejected if mined after; the holder then claims it.
+
 The prototype in crates/recovery-private carries all three statements on RISC Zero 3.0.6 succinct receipts, and docs/RESULTS.md has the measurements. Three findings shape the design:
 
 1. **Size.** A succinct receipt is about 224 KB whatever the statement, and verifies in about 10 ms. At that size only two private claims would fit under the 500 KB per block cap on claim data. Private claims are therefore aggregated: one receipt proves many claims at once, and the cost per claim falls toward the size of its journal (about 100 to 150 bytes). The aggregate guest verifies each claim's receipt inside the zkVM, and the prover resolves those verifications by hash based recursion (RISC Zero's lift, join and resolve) into one succinct receipt. The aggregate MUST stay post quantum: wrapping receipts in Groth16 or any other pairing based SNARK would shrink them to a few hundred bytes, but a discrete logarithm adversary could forge such proofs, which would defeat a recovery protocol built for after the break. Anyone can aggregate, since aggregation needs only the claims' receipts, not their witnesses. AGGREGATION_COST

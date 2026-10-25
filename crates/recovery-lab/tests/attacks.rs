@@ -270,7 +270,7 @@ fn front_running_a_reveal_fails() {
     let r = w
         .lab
         .mine_with(vec![], vec![claim(anchor, cpos, thief, csalt, items)]);
-    rejected_with(r, "earlier commitment fixes this anchor's destination");
+    rejected_with(r, "fixes this anchor's destination");
 }
 
 #[test]
@@ -1234,7 +1234,7 @@ fn claims_cannot_be_malleated_and_payment_terms_are_bound() {
         vec![ClaimItem::Ironwood(w.alice_notes[1].opening.clone())],
     );
     let r = w.lab.mine_with(vec![], vec![late]);
-    rejected_with(r, "earlier commitment fixes this anchor's destination");
+    rejected_with(r, "fixes this anchor's destination");
     settle(&mut w);
     let s = w.lab.state();
     let to = |d: [u8; 32]| -> u64 {
@@ -1464,4 +1464,101 @@ fn orchard_0x02_notes_recover_through_a_type_n_registration_that_their_sender_ca
     );
     assert_eq!(r.len(), 1);
     assert_eq!(landed(&w, bob), 0);
+}
+
+fn private_claim(sk: [u8; 32], dest: [u8; 32], notes: &[&recovery_lab::wallet::HeldNote]) -> Tx {
+    Tx::Claim(Claim {
+        anchor: ClaimAnchor::Private {
+            anchor: Anchor::IronwoodSk(sk),
+        },
+        dest,
+        salt: [0; 32],
+        terms: Terms::NONE,
+        items: notes
+            .iter()
+            .map(|n| ClaimItem::Ironwood(n.opening.clone()))
+            .collect(),
+    })
+}
+
+fn claim_fee(tx: &Tx) -> u64 {
+    match tx {
+        Tx::Claim(c) => c.fee(&LAB_PARAMS),
+        _ => 0,
+    }
+}
+
+#[test]
+fn a_late_found_note_joins_its_keys_private_claim_at_the_same_destination() {
+    // Alice claims one note privately, then a late scan finds her second.
+    // Notes cannot appear after the switch (Ironwood outputs are off), so the
+    // set to find is fixed; a second claim under the same key is allowed,
+    // must use the same destination, and shows only that the new note is
+    // the same holder's.
+    let mut w = World::after_switch(LAB_PARAMS);
+    let sk = w.alice.sk;
+    let d = w.alice_landing.dest;
+    let other = Landing::new(&mut w.rng).dest;
+    let (n0, n1) = (w.alice_notes[0].clone(), w.alice_notes[1].clone());
+    let first = private_claim(sk, d, &[&n0]);
+    let fee0 = claim_fee(&first);
+    assert!(w.lab.mine_with(vec![], vec![first]).is_empty());
+    // The same key cannot send the late note elsewhere.
+    rejected_with(
+        w.lab
+            .mine_with(vec![], vec![private_claim(sk, other, &[&n1])]),
+        "fixes this anchor's destination",
+    );
+    // Nor claim the first note again.
+    rejected_with(
+        w.lab.mine_with(vec![], vec![private_claim(sk, d, &[&n0])]),
+        "an equal or stronger claim exists",
+    );
+    let late = private_claim(sk, d, &[&n1]);
+    let fee1 = claim_fee(&late);
+    assert!(w.lab.mine_with(vec![], vec![late]).is_empty());
+    settle(&mut w);
+    let a = w.amounts;
+    assert_eq!(landed(&w, d), a.alice[0] + a.alice[1] - fee0 - fee1);
+    assert_eq!(landed(&w, other), 0);
+}
+
+#[test]
+fn a_private_claim_cannot_race_an_open_reveal_for_a_note_it_left_out() {
+    // Alice opens a claim for one note only, revealing sk. The adversary
+    // reads sk and privately claims her other note, and a colluding miner
+    // puts that private claim in the block before Alice's open claim.
+    let mut w = World::after_switch(LAB_PARAMS);
+    let sk = w.alice.sk;
+    let anchor = Anchor::IronwoodSk(sk);
+    let d = w.alice_landing.dest;
+    let thief = Landing::new(&mut w.rng).dest;
+    let (n0, n1) = (w.alice_notes[0].clone(), w.alice_notes[1].clone());
+    let (salt, pos) = commit_and_wait(&mut w, &anchor, d);
+    let open = claim(
+        anchor,
+        pos,
+        d,
+        salt,
+        vec![ClaimItem::Ironwood(n0.opening.clone())],
+    );
+    let open_fee = claim_fee(&open);
+    let race = private_claim(sk, thief, &[&n1]);
+    // Both are mined; Alice's earlier commitment fixes the key's destination,
+    // so the private claim's pending note is voided.
+    assert!(w.lab.mine_with(vec![], vec![race, open]).is_empty());
+    // A later private claim to the thief is rejected outright.
+    rejected_with(
+        w.lab
+            .mine_with(vec![], vec![private_claim(sk, thief, &[&n1])]),
+        "fixes this anchor's destination",
+    );
+    // Alice claims her other note to her own destination.
+    let late = private_claim(sk, d, &[&n1]);
+    let late_fee = claim_fee(&late);
+    assert!(w.lab.mine_with(vec![], vec![late]).is_empty());
+    settle(&mut w);
+    let a = w.amounts;
+    assert_eq!(landed(&w, thief), 0);
+    assert_eq!(landed(&w, d), a.alice[0] + a.alice[1] - open_fee - late_fee);
 }

@@ -144,6 +144,14 @@ pub enum ClaimAnchor {
         /// The commitment's Merkle path, when it sits under a rooted item.
         path: Option<MerklePath>,
     },
+    /// A private claim. On chain it is a proof whose journal shows the key
+    /// tag, the destination and, per note, the nullifier, value and senior
+    /// bit; it needs no commitment. The lab stands in for the proof by
+    /// checking the witness here, and its rules use only what the journal shows.
+    Private {
+        /// The witness the proof would hide.
+        anchor: Anchor,
+    },
     /// A type T registration, by the id of the transaction that made it.
     Registered {
         /// The registering transaction.
@@ -289,6 +297,12 @@ impl Tx {
                     + path.as_ref().map_or(0, |p| 1 + 32 * p.siblings.len())
             }
             ClaimAnchor::Registered { .. } => 32,
+            // Per note the journal carries root, nf, value, boundary and
+            // bit (77 bytes) in place of an opening.
+            ClaimAnchor::Private { .. } => {
+                // type, key tag, destination, terms, item count, then items.
+                return Some(1 + 32 + 32 + 40 + 1 + 77 * c.items.len());
+            }
         };
         let items: usize = c
             .items
@@ -454,6 +468,8 @@ pub struct PendingShielded {
     pub class: AnchorClass,
     /// Position of the commitment.
     pub position: Position,
+    /// Key tag of the claim's anchor (none for registered claims).
+    pub tag: Option<[u8; 32]>,
 }
 
 /// What one settlement epoch paid.
@@ -941,19 +957,17 @@ impl State {
                 if pos.height + self.params.commit_depth > h {
                     return Err(rule("commitment is not deep enough"));
                 }
-                let tag = anchor.key_tag();
-                match self.anchor_destination.get(&tag) {
-                    Some((p, d, t)) if *p < pos && (*d != claim.dest || *t != claim.terms) => {
-                        return Err(rule(
-                            "an earlier commitment fixes this anchor's destination",
-                        ));
-                    }
-                    Some((p, _, _)) if *p <= pos => {}
-                    _ => {
-                        self.anchor_destination
-                            .insert(tag, (pos, claim.dest, claim.terms));
-                    }
-                }
+                self.bind_destination(anchor.key_tag(), pos, claim.dest, claim.terms)?;
+                (anchor.class(), pos)
+            }
+            ClaimAnchor::Private { anchor } => {
+                let pos = Position {
+                    height: h,
+                    tx: tx_index,
+                    item: 0,
+                    leaf: 0,
+                };
+                self.bind_destination(anchor.key_tag(), pos, claim.dest, claim.terms)?;
                 (anchor.class(), pos)
             }
             ClaimAnchor::Registered { registration } => {
@@ -985,6 +999,9 @@ impl State {
                     ClaimAnchor::Open {
                         anchor: Anchor::IronwoodSk(sk),
                         ..
+                    }
+                    | ClaimAnchor::Private {
+                        anchor: Anchor::IronwoodSk(sk),
                     },
                     ClaimItem::Ironwood(opening),
                 ) => {
@@ -1277,6 +1294,32 @@ impl State {
     /// from honest value, so claims are not paid in arrival order. They are
     /// settled per epoch: senior notes first, pro rata within each tier
     /// (DESIGN.md section 5.7).
+    /// One anchor, one destination: the earliest commitment or private claim
+    /// under a key tag fixes the destination and terms of every claim under
+    /// it. A later claim to another destination is rejected. If an earlier one
+    /// arrives after a later one (a private claim mined before the open claim
+    /// whose commitment precedes it), the later one's pending notes are voided.
+    fn bind_destination(
+        &mut self,
+        tag: [u8; 32],
+        pos: Position,
+        dest: [u8; 32],
+        terms: Terms,
+    ) -> Result<(), Reject> {
+        match self.anchor_destination.get(&tag) {
+            Some((p, d, t)) if *p < pos && (*d != dest || *t != terms) => Err(rule(
+                "an earlier commitment or claim fixes this anchor's destination",
+            )),
+            Some((p, _, _)) if *p <= pos => Ok(()),
+            _ => {
+                self.shielded_pending
+                    .retain(|_, p| p.tag != Some(tag) || p.dest == dest);
+                self.anchor_destination.insert(tag, (pos, dest, terms));
+                Ok(())
+            }
+        }
+    }
+
     fn queue_shielded(
         &mut self,
         claim: &Claim,
@@ -1287,6 +1330,12 @@ impl State {
         h: Height,
     ) -> Result<(), Reject> {
         let switch = self.switch_height.expect("switched");
+        let tag = match &claim.anchor {
+            ClaimAnchor::Open { anchor, .. } | ClaimAnchor::Private { anchor } => {
+                Some(anchor.key_tag())
+            }
+            ClaimAnchor::Registered { .. } => None,
+        };
         for (coin, _, _) in coins {
             if self.shielded_settled.contains(coin) {
                 return Err(rule("coin already claimed and final"));
@@ -1320,6 +1369,7 @@ impl State {
                     epoch,
                     class,
                     position,
+                    tag,
                 },
             );
         }
