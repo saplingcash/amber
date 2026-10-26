@@ -14,7 +14,7 @@ Runs of 2026-10-24 on an Apple M3 Pro, release build for the measurements. Every
 3. A canary throws the switch. Elliptic curve spends are rejected from the next block, even with valid signatures.
 4. Every recoverable balance lands in an SLH-DSA-SHA2-128s output and can be spent. Transparent claims land at once. Shielded claims settle together at the end of the first claim window. Erin's coins stay frozen, and nobody can take them.
 
-## Tests (33, all passing)
+## Tests (39, all passing)
 
 Core crate (13):
 1. personalizations are distinct;
@@ -24,14 +24,14 @@ Core crate (13):
 5. commitments bind every input, including payment terms;
 6. BIP 32 test vector 1;
 7. the HD check accepts only the right path and node;
-8. preimage rules: compressed and uncompressed P2PKH, P2SH-P2PK, multisig rejected;
+8. preimage rules: compressed and uncompressed P2PKH, P2SH-P2PK, both encodings of a key, wrapped P2PKH and multisig rejected;
 9. registry round trip within the 83 byte relay limit;
 10. SLH-DSA sign and verify;
 11. canary points are stable on secp256k1, Pallas and Vesta;
 12. known logarithms pass;
 13. proof of work stamps meet their target, including the byte boundaries of the target.
 
-Lab (19), each against an adversary that can compute every discrete logarithm:
+Lab (25), each against an adversary that can compute every discrete logarithm:
 
 | Test | What it shows |
 |---|---|
@@ -52,7 +52,13 @@ Lab (19), each against an adversary that can compute every discrete logarithm:
 | a_claim_after_the_first_window_shares_only_what_is_left | The residual: a holder who claims only after the first window gets what the window left |
 | a_multisig_registers_with_its_own_signatures_and_a_single_cosigner_cannot_take_it | A 2 of 3 P2SH multisig registers with two signatures under today's script rules; one cosigner can neither register alone nor use the redeem script as a preimage anchor; the registration recovers the funds |
 | orchard_0x02_notes_recover_through_a_type_n_registration_that_their_sender_cannot_preempt | A pre NU6.3 Orchard note is recovered through a type N registration. A changed opening and an unregistered note are rejected. The sender, who knows the opening and registered it first under another key tag, can neither pre-empt the holder nor claim it |
-| proposed_parameters_work_end_to_end | The proposed 1,440 block commitment depth works end to end |
+| proposed_parameters_open_a_commitment_exactly_at_its_depth | Under the proposed parameters a commitment opens at exactly 1,440 blocks and not one block before. Settlement under the proposed 180 day window is the same code, exercised with the short lab windows |
+| per_block_caps_bound_the_claims_in_a_block | The caps on shielded notes, transparent outputs and claim bytes per block are enforced; a claim over a cap waits for the next block |
+| an_aggregators_rooted_bundle_opens_with_a_merkle_path | A commitment under an aggregator's Merkle root opens with its path; without it, with another leaf's path, or with a leaf index wider than the path, it is not found |
+| fee_free_bundles_need_a_stamp_that_meets_the_target | A stamp below the target is accepted and one above it rejected; the per block cap on stamped commitments holds |
+| a_revealed_key_is_not_an_anchor_in_any_encoding_or_wrapping | A key revealed compressed cannot anchor its uncompressed P2PKH, a P2SH-wrapped P2PK of it, or a wrapped P2PKH (which is never an anchor); a wrapped P2PK of a never seen key is accepted |
+| a_late_found_note_joins_its_keys_private_claim_at_the_same_destination | A note found after a key's private claim is claimed in a second claim to the same destination and settles with the first; to another destination, or repeating a note, it is rejected |
+| a_private_claim_cannot_race_an_open_reveal_for_a_note_it_left_out | After an open reveal of sk for one note, a private claim for the other note to another destination is voided if mined first and rejected if mined after; the holder then claims it |
 | hd_anchor_node_is_m_44h_133h | The HD anchor is the m/44'/133' node of the seed |
 
 Vectors (1): the committed `vectors/recovery-vectors.json` matches what the code computes. It covers commitments with and without payment terms, key tags, the registry script, HD derivations, Ironwood open checks, type N leaves, rehashed Ironwood leaves, SLH-DSA, canary points on secp256k1, Pallas and Vesta, and a proof of work stamp.
@@ -74,7 +80,26 @@ Timings vary by run with the machine's load. The ranges are over the runs of 202
 | SLH-DSA public key, signature | 32 bytes, 7,856 bytes |
 | Registration OP_RETURN | 39 bytes |
 
-At the cap of 200 Ironwood claims per block, open checks take about 0.40 s of single core time on a quiet machine, in line with ZIP 218's 432 ms worst case block verification, and up to 0.80 s under load. They parallelize per note, so a node with two or more cores stays within that bound. If slower validator hardware is the baseline, the cap should drop to 100. The transparent cap of 2,000 outputs takes about 0.22 s.
+At the cap of 200 shielded notes per block, open checks take about 0.40 s of single core time on a quiet machine, and up to 0.80 s under load. For scale, ZIP 218 gives 432 ms of wall clock time on four threads for its worst case block of 330 Orchard actions. They parallelize per note, so a node with two or more cores stays within that bound. If slower validator hardware is the baseline, the cap should drop to 100. The transparent cap of 2,000 outputs takes about 0.22 s.
+
+## Private tier (crates/recovery-private)
+
+Real RISC Zero 3.0.6 succinct receipts (hash based STARKs), proved on the CPU of an AMD EPYC 4245P limited to 4 cores and 12 GiB, rustc 1.99.1, r0vm 3.0.6, at commit 0bca6d9d. The guest sources in this repository are unchanged since that commit. Each run checked that dev mode was off and that the receipt was succinct, and every journal matched the open check on the same data.
+
+| Statement | Cycles | Segments | Prove | Verify | Receipt | Peak memory |
+|---|---|---|---|---|---|---|
+| transparent_key (never seen key) | 3,670,016 | 4 | 1,059 s | 9.6 ms | 223,898 bytes | 9.2 GiB |
+| seed (seed and BIP 44 path) | 11,534,336 | 11 | 3,300 s | 9.7 ms | 223,898 bytes | 9.2 GiB |
+| ironwood (spending key, 0x03 note, rehashed tree path, senior bit) | 118,489,088 | 113 | 27,778 s (7 h 43 min) | 10.2 ms | 224,282 bytes | 9.2 GiB |
+
+1. **Proving** costs about 250 to 300 s per segment of 2^20 cycles on this 4 core limit, so time grows with cycles. The Ironwood statement's 118M cycles are almost all Pallas arithmetic done in software (two scalar multiplications and two Sinsemilla commitments), because the zkVM has no Pallas accelerator. A holder proves once per claim, off chain. GPU provers were not measured.
+2. **Verifying** takes about 10 ms for any statement, and a succinct receipt is about 224 KB whatever it proves. Size, not verification time, is what limits private claims per block, so they are aggregated (below).
+3. **Memory** peaks at about 9.2 GiB with the default segment size; `RECOVERY_SEGMENT_PO2` lowers it.
+4. **Soundness check.** Every journal equals what the open checks compute on the same data, so both tiers enforce the same rules.
+
+### Aggregation
+
+The aggregate guest and its commands (`inner N`, `aggregate N`) are in crates/recovery-private. Measurements for 2, 8 and 32 claims are pending.
 
 ## Chain measurements used by the design
 
@@ -86,6 +111,7 @@ At the cap of 200 Ironwood claims per block, open checks take about 0.40 s of si
 
 ## What it does not show
 
-1. The private tier runs separately: crates/recovery-private, with RISC Zero.
+1. Private tier proofs at scale: the receipts above are single proofs on a small CPU; GPU proving and aggregation of many claims were not measured.
 2. A real node. The lab is a model of the rules, not Zebra.
 3. Sapling type N claims and Sprout. They wait on review (DESIGN section 14).
+4. Ordinary fees and miner censorship. The lab does not model transaction fees, so an unstamped commitment bundle stands for one that pays; censorship only delays a reveal, and the per block caps bound spam.
