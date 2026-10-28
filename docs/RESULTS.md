@@ -99,7 +99,37 @@ Real RISC Zero 3.0.6 succinct receipts (hash based STARKs), proved on the CPU of
 
 ### Aggregation
 
-The aggregate guest and its commands (`inner N`, `aggregate N`) are in crates/recovery-private. Measurements for 2, 8 and 32 claims are pending.
+The aggregate guest (`inner N` proves N claims, `aggregate N` folds them) verifies each claim's succinct receipt inside the zkVM, and the prover resolves those verifications by hash based recursion into one succinct receipt; no pairing based wrapper. Real succinct receipts at commit ca5121e0 (the guest sources are as above), on the same AMD EPYC 4245P with rustc 1.99.1 and r0vm 3.0.6. The claims are never seen key statements. These processes used about 11 of the machine's 12 threads (the job's 4 CPU limit did not apply to them), so these timings are not comparable with the 4 core figures above.
+
+| Claims | Cycles | Segments | Aggregate prove | Verify | Receipt | of which journal | Per claim |
+|---|---|---|---|---|---|---|---|
+| 2 | 262,144 | 1 | 46.3 s | 9.7 ms | 228,954 bytes | 2,864 bytes | 114,477 bytes |
+| 8 | 1,048,576 | 1 | 162.2 s | 9.7 ms | 245,514 bytes | 11,144 bytes | 30,689 bytes |
+| 32 | 3,145,728 | 3 | 564.8 s | 9.7 ms | 311,754 bytes | 44,264 bytes | 9,742 bytes |
+
+1. **Size.** 32 claims fit in one 312 KB receipt, against 32 receipts of 224 KB each (7.2 MB) unaggregated, and the receipt stays under the 500 KB per block cap on claim data. Each claim adds about 1,380 bytes of journal; at that rate about 100 claims would fit under the cap (extrapolated, not measured).
+2. **Time.** Folding costs about 18 to 23 s per claim on top of proving the claims themselves (the 32 claim proofs took 11,949 s, 373 s each). Anyone can aggregate: it needs only the claims' receipts.
+3. **Verification** stays about 10 ms whatever the number of claims.
+4. **Memory** peaks at 9.6 GiB.
+
+### Cost of each step of the Ironwood statement
+
+User cycles on the executor (no proof), for one key with one note and with four notes:
+
+| Step | 1 note | 4 notes (per note) |
+|---|---|---|
+| per key: spending key to ak, nk, rivk | 50,037,120 | 50,037,120 |
+| per key: ivk for both scopes | 18,680,685 | 18,680,685 |
+| per key: deterministic key tag | 8,393 | 8,393 |
+| per note: pk_d = [ivk] g_d | 4,991,045 | 4,976,950 |
+| per note: rcm and NoteCommit | 32,403,541 | 31,179,922 |
+| per note: nullifier | 24,618,244 | 24,596,476 |
+| per note: leaf and depth 32 path | 276,574 | 276,511 |
+| option: value commitment, per note | 8,351 | 8,280 |
+| option: fresh tag and non membership, per note | 545,392 | 545,179 |
+| total | 131,732,843 (140 segments) | 314,062,059 (333 segments) |
+
+About 69M cycles are paid once per key and about 61M per note, so a key with many notes costs far less per note than one claim per note. The fresh tag with non membership costs about 0.4% of a note.
 
 ## Chain measurements used by the design
 
@@ -111,7 +141,7 @@ The aggregate guest and its commands (`inner N`, `aggregate N`) are in crates/re
 
 ## What it does not show
 
-1. Private tier proofs at scale: the receipts above are single proofs on a small CPU; GPU proving and aggregation of many claims were not measured.
+1. Private tier proofs at scale: aggregation was measured up to 32 claims, and beyond that is extrapolated; GPU proving was not measured.
 2. A real node. The lab is a model of the rules, not Zebra.
 3. Sapling type N claims and Sprout. They wait on review (DESIGN section 14).
 4. Ordinary fees and miner censorship. The lab does not model transaction fees, so an unstamped commitment bundle stands for one that pays; censorship only delays a reveal, and the per block caps bound spam.
