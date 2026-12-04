@@ -95,7 +95,7 @@ The ten points for protocol cryptographers from [DESIGN section 14](docs/DESIGN.
 3. Wallet developers: tell us if the m/44'/133' anchor misses a wallet you know of.
 4. Exchanges and custodians: tell us if the registration transaction doesn't fit how you hold funds.
 
-The transparent part is written as a ZIP draft, [zips/draft-transparent-quantum-recovery.md](zips/draft-transparent-quantum-recovery.md), offered as text for the reserved ZIP 2007. [CONTRIBUTING.md](CONTRIBUTING.md) covers pull requests, and [SECURITY.md](SECURITY.md) covers anything that could put funds at risk. [docs/README.md](docs/README.md) lists every document.
+The transparent part is written as a ZIP draft, [zips/draft-transparent-quantum-recovery.md](zips/draft-transparent-quantum-recovery.md), proposed as the text for the reserved ZIP 2007, with us as its authors. [CONTRIBUTING.md](CONTRIBUTING.md) covers pull requests, and [SECURITY.md](SECURITY.md) covers anything that could put funds at risk. [docs/README.md](docs/README.md) lists every document.
 
 ## License
 

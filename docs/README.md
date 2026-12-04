@@ -8,7 +8,7 @@
 | [ZIP2005-OUTLINE.md](ZIP2005-OUTLINE.md) | ZIP 2005's Recovery Protocol outline, line by line: how each line is met, where Amber goes further, and where it differs |
 | [RESULTS.md](RESULTS.md) | The 40 tests, the measurements, the chain data the design uses, and the private tier's proving costs |
 | [lab-run.txt](lab-run.txt) | A recorded run of the demo |
-| [../zips/draft-transparent-quantum-recovery.md](../zips/draft-transparent-quantum-recovery.md) | The ZIP draft for transparent recovery, offered as text for the reserved ZIP 2007 |
+| [../zips/draft-transparent-quantum-recovery.md](../zips/draft-transparent-quantum-recovery.md) | The ZIP draft for transparent recovery, proposed as the text for the reserved ZIP 2007, with us as its authors |
 | [../vectors/recovery-vectors.json](../vectors/recovery-vectors.json) | Test vectors for other implementations |
 
 ## Code
