@@ -164,5 +164,21 @@
     "opening": "fa523e38e80a23017bc73943ae04abecfe34bf12e5a1dc72e98f1e4c8eb8ed7d8e5b4d756be9e54f72e77288549d1c4b0ffad6f78c7448f09070ffd4768ab30dded28eaaa298d98a94b5df6c9f716035ab01ab90",
     "pool": 2,
     "salt": "5558b1574548e50dc871b63e718454f2973f36ad0eb874e8b86f3d110cc38206"
+  },
+  "type_n_registration": {
+    "leaves": [
+      "dbbe6395840b0d8f2ff352cd13ef23b7a2a4ea02d407dffc42be26802e954acc",
+      "f5e8fd9a903206dad0d1d94d3030f4d57a082ceca22c1a7ee2b4f088a3f7235b",
+      "60fe2adefd5f27abae4c842e2c0abebd4a5596c8e258a07bedddbb7287541d3a"
+    ],
+    "op_return_script": "6a255a5152314ed6b488fe2328dc7e6507df803166cc62fb4e8a67c5b80d196742f5ef5a2bcea5",
+    "path_of_leaf_0": {
+      "index": 0,
+      "siblings": [
+        "f5e8fd9a903206dad0d1d94d3030f4d57a082ceca22c1a7ee2b4f088a3f7235b",
+        "76fd2551294d91542b86fc2508dde495789ed76dd6cf230b657852c0f871bbd3"
+      ]
+    },
+    "root": "d6b488fe2328dc7e6507df803166cc62fb4e8a67c5b80d196742f5ef5a2bcea5"
   }
 }

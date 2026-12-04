@@ -318,6 +318,7 @@ Recovered value lands in a P2PQ output: `(value, dest)` where `dest = BLAKE2b-25
 1. P2PQ outputs can be created by claims, by canaries (the bounty), by coinbase and funding streams after the switch, and by spends of P2PQ outputs.
 2. After the switch, P2PQ outputs can be spent to P2PQ outputs, or into any post quantum shielded pool once one is enabled.
 3. Before the switch, P2PQ outputs are not enabled. This keeps the design from adding a new transparent payment type to today's Zcash. Whether to enable them earlier as optional cold storage is a separate decision for the community.
+4. If the network already has a post quantum transparent output when the switch comes, recovered value lands there and P2PQ is not needed. Two are proposed as of December 2026: Bonsai, an opt in hash based signature (40 byte key, 7,812 byte signature) checked by new opcodes in the v7 transparent bundle, and SLH-DSA signature opcodes in a plan for the upgrade after NU7. A claim's destination would then commit to that output's encoding instead of a P2PQ key. Nothing else in the claim rules changes, and a landing key signs only a few times, well inside Bonsai's signing budget. P2PQ stays specified so the design stands alone if neither ships.
 
 SLH-DSA is chosen for its conservative assumptions: hashes only. The landing is deliberately minimal. Privacy after the switch comes from a post quantum shielded pool, which this design leaves to separate work and should be ready before the switch if possible.
 
@@ -327,10 +328,10 @@ SLH-DSA is chosen for its conservative assumptions: hashes only. The landing is 
 
 From the switch height:
 
-1. Transparent inputs authorized by ECDSA are invalid.
+1. Transparent inputs authorized by ECDSA are invalid. Inputs authorized only by a post quantum signature (P2PQ, or an opt in output type such as Bonsai) stay valid. A script that needs both an ECDSA and a post quantum signature can no longer be spent; one that accepts either is spent through its post quantum branch.
 2. Sapling, Orchard and Ironwood spends are invalid, and so are new outputs to those pools.
 3. Recovery claims, P2PQ outputs and P2PQ spends become valid.
-4. Coinbase and funding stream outputs must be P2PQ (or a post quantum shielded pool).
+4. Coinbase and funding stream outputs must be post quantum outputs: P2PQ or another post quantum transparent output the network has enabled, or a post quantum shielded pool.
 
 The rules ship dormant in a regular network upgrade (stage 2 in section 13), with the switch height unset.
 
@@ -391,6 +392,7 @@ Per block caps, from these measurements: at most 200 claimed shielded notes per 
 7. **ZIP 318 (Draft).** It specifies a wallet migration from Orchard to Ironwood. Migration remains the first recommendation for every holder. This design is the safety net for those who do not migrate.
 8. **ZIP 312 (FROST).** FROST keys use the qsk branch (6.2).
 9. **Shielded assets.** ZIP 2005 states that its Recovery Protocol would also allow recovering notes made under the ZSA extension to the Orchard protocol (ZIPs 226 and 227), if that were deployed. Claims would then add an asset field.
+10. **Bonsai and other post quantum transparent signatures.** They protect coins that move to a new output before a break. This design covers the coins that do not move, the switch and its trigger. The two fit: recovered value can land on such an output (section 8, item 4), its inputs stay valid after the switch (9.1), and registrations work in any transaction, v7 included.
 
 ### 12.1 ZIP 2005's Recovery Protocol, point by point
 

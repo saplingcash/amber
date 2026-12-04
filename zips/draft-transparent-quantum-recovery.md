@@ -467,9 +467,14 @@ From $\mathsf{RecoverySwitchHeight}$:
 
 1. A transparent input MUST NOT be spent by a script whose evaluation executes
    OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKMULTISIG or OP_CHECKMULTISIGVERIFY,
-   including inside a P2SH redeem script.
-2. Transparent outputs with nonzero value MUST NOT be created.
-3. Coinbase outputs MUST be P2PQ outputs.
+   including inside a P2SH redeem script. Inputs authorized only by a
+   post-quantum signature check that the consensus rules define at that
+   height remain valid.
+2. Transparent outputs with nonzero value MUST NOT be created, other than
+   P2PQ outputs and outputs of a post-quantum transparent output type that
+   the consensus rules define at that height.
+3. Coinbase outputs MUST be P2PQ outputs or outputs of such a post-quantum
+   type.
 
 The disabling of the Sapling, Orchard and *Ironwood* protocols at the same
 height, and recovery of shielded notes, are specified separately.
@@ -637,6 +642,19 @@ pool. Shielded pools can hold counterfeit value made before the switch, and
 claims on them settle under a separate rule (a first claim window, then
 senior and junior tiers by note age, pro rata within each).
 
+## Why P2PQ and not another post-quantum output
+
+P2PQ is the smallest landing that lets this ZIP stand alone. Opt-in
+post-quantum transparent outputs have since been proposed, among them a
+hash-based signature checked by new opcodes in the v7 transparent bundle
+[^bonsai] and SLH-DSA signature opcodes. If one of them is active when this
+ZIP is adopted, recovered value should land on it instead: the claim's
+destination commits to that output's encoding, and the claim rules are
+otherwise unchanged. The changes at the recovery switch already leave such
+outputs and their spends valid. A script that requires both an ECDSA and a
+post-quantum signature cannot be spent after the switch; one that accepts
+either is spent through its post-quantum branch.
+
 ## Per outpoint landings
 
 A competing claim may supersede one outpoint of a claim and not another.
@@ -732,6 +750,8 @@ The `recovery-private` crate prototypes the private form.
 [^zip-0316]: [ZIP 316: Unified Addresses and Unified Viewing Keys](https://zips.z.cash/zip-0316)
 
 [^Fawkescoin]: [J. Bonneau and A. Miller, Fawkescoin: a cryptocurrency without public-key cryptography, Security Protocols Workshop 2014](https://jbonneau.com/doc/BM14-SPW-fawkescoin.pdf)
+
+[^bonsai]: [Bonsai (ZPQ-SHA2-160), an experimental post-quantum signature scheme for Zcash transparent outputs](https://github.com/valargroup/bonsai)
 
 [^FIPS205]: [FIPS 205: Stateless Hash-Based Digital Signature Standard](https://csrc.nist.gov/pubs/fips/205/final)
 

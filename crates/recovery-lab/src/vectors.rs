@@ -165,6 +165,31 @@ pub fn all() -> Value {
         "proposed_target_log2": zcash_recovery::hash::STAMP_TARGET_LOG2,
     });
 
+    // A type N registration of three leaves: the leaf above and two more.
+    // Drawn last, so every vector above is unchanged.
+    let n_leaves = [
+        zcash_recovery::registry::note_leaf(
+            2, &leaf_cm, &leaf_open, &leaf_nf, &leaf_tag, &leaf_dest, &leaf_salt,
+        ),
+        rng.bytes32(),
+        rng.bytes32(),
+    ];
+    let n_root = zcash_recovery::hash::merkle_root(&n_leaves);
+    let n_path = zcash_recovery::hash::merkle_path(&n_leaves, 0).expect("leaf 0 exists");
+    assert_eq!(
+        zcash_recovery::hash::merkle_root_from_path(&n_leaves[0], &n_path),
+        n_root
+    );
+    let type_n_registration = json!({
+        "leaves": n_leaves.iter().map(hex::encode).collect::<Vec<_>>(),
+        "root": hex::encode(n_root),
+        "path_of_leaf_0": {
+            "index": n_path.index,
+            "siblings": n_path.siblings.iter().map(hex::encode).collect::<Vec<_>>(),
+        },
+        "op_return_script": hex::encode(Registration::Note(n_root).to_script()),
+    });
+
     json!({
         "description": "Test vectors for the recovery rules in docs/DESIGN.md and zips/draft-transparent-quantum-recovery.md. Hashes are BLAKE2b-256 with the personalizations in crates/zcash-recovery/src/hash.rs.",
         "commitments": commitments,
@@ -174,6 +199,7 @@ pub fn all() -> Value {
         "p2pq_slh_dsa_sha2_128s": p2pq,
         "canary": canary,
         "type_n_leaf": type_n,
+        "type_n_registration": type_n_registration,
         "rehashed_ironwood_leaf": ironwood_leaf,
         "stamp": stamp,
     })
