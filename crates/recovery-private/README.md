@@ -1,4 +1,6 @@
-# recovery-private
+# Amber: the private tier (recovery-private)
+
+**Needs the RISC Zero toolchain** (`rzup`, r0vm 3.0.6), which is why this is a separate workspace from the main one. Install it with `cargo install rzup --locked && rzup install`.
 
 The private tier of recovery (docs/DESIGN.md section 7): the same statements as the open checks, proved in zero knowledge with RISC Zero succinct receipts, which are hash based STARKs with no elliptic curve wrapping.
 
@@ -12,7 +14,7 @@ The private tier of recovery (docs/DESIGN.md section 7): the same statements as 
 
 Each journal also commits the destination and the anchor's key tag. The transparent statements reveal the output's public key hash, which is already on chain.
 
-This workspace is separate from the main one because it needs the RISC Zero toolchain:
+Commands:
 
 ```
 cargo install rzup --locked && rzup install

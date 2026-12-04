@@ -1,7 +1,8 @@
     ZIP: Unassigned (proposed as text for the reserved ZIP 2007)
     Title: Quantum Recoverability for Transparent Funds
     Owners: igor <saplingzcash@gmail.com>
-    Credits: Daira-Emma Hopwood (scoping in zips#1302 and the ZIP 2005 design this builds on)
+    Credits: Sapling Technologies LLC (the companion design, lab and test vectors)
+             Daira-Emma Hopwood (scoping in zips#1302 and the ZIP 2005 design this builds on)
              Jack Grigg (ZIP 2005)
     Status: Draft
     Category: Consensus

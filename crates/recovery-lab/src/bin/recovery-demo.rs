@@ -70,7 +70,7 @@ fn landed(w: &World, dest: [u8; 32]) -> u64 {
 
 fn main() {
     let mut n = 0;
-    println!("Every ZEC Recoverable: local lab run (simulated chain, test keys only)\n");
+    println!("Amber: local lab run (simulated chain, test keys only)\n");
     println!(
         "Parameters: commitment depth {} blocks, dispute window {} blocks, first claim window {} blocks\n",
         LAB_PARAMS.commit_depth, LAB_PARAMS.dispute_window, LAB_PARAMS.claim_window

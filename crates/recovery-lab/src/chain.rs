@@ -214,7 +214,7 @@ pub enum Tx {
     MultisigTransfer {
         /// The P2SH output spent.
         prevout: OutPoint,
-        /// The redeem script: OP_m <pubkey>... OP_n OP_CHECKMULTISIG.
+        /// The redeem script: `OP_m <pubkey>... OP_n OP_CHECKMULTISIG`.
         redeem_script: Vec<u8>,
         /// Signatures, in the order of the public keys they match.
         signatures: Vec<Vec<u8>>,

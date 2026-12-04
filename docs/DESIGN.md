@@ -1,8 +1,8 @@
-# Every ZEC Recoverable
+# Amber: every ZEC recoverable after a quantum break
 
-A design for recovering every kind of ZEC after a discrete logarithm break.
+The design: how to recover every kind of ZEC after a discrete logarithm break.
 
-Status: draft for review. Written by igor and the Sapling team, 2026-10-24.
+Status: draft for review. Written by igor, Sapling Technologies LLC, 2026-10-24.
 
 ## 1. Summary
 
@@ -393,6 +393,7 @@ Per block caps, from these measurements: at most 200 claimed shielded notes per 
 8. **ZIP 312 (FROST).** FROST keys use the qsk branch (6.2).
 9. **Shielded assets.** ZIP 2005 states that its Recovery Protocol would also allow recovering notes made under the ZSA extension to the Orchard protocol (ZIPs 226 and 227), if that were deployed. Claims would then add an asset field.
 10. **Bonsai and other post quantum transparent signatures.** They protect coins that move to a new output before a break. This design covers the coins that do not move, the switch and its trigger. The two fit: recovered value can land on such an output (section 8, item 4), its inputs stay valid after the switch (9.1), and registrations work in any transaction, v7 included.
+11. **Epoch (Shielded Labs).** A post quantum shielded pool in research, with a choice between a hash based STARK and a lattice based SNARK planned by the end of January 2027 and a production implementation targeted by the end of 2027 (Shielded Labs, 2026-10-01 and 2026-11-25). Epoch is where shielded ZEC can live after the switch; this design is how existing ZEC gets there. Recovered value should be able to land in it directly once it exists, as for Tachyon in item 4, and its notes will need their own recoverability argument only if they rest on assumptions a future break could reach.
 
 ### 12.1 ZIP 2005's Recovery Protocol, point by point
 

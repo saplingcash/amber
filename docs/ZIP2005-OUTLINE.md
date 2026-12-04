@@ -1,4 +1,4 @@
-# ZIP 2005's Recovery Protocol, line by line
+# Amber: ZIP 2005's Recovery Protocol, line by line
 
 ZIP 2005 (Ironwood Quantum Recoverability, status Proposed) made every Ironwood note recoverable in principle from NU6.3. It describes the Recovery Protocol that would spend those notes "in outline but not in detail", and does not put it in consensus. This document takes that outline line by line, from the ZIP text at zips commit 2bdf394 (2026-10-21), and says how this repository meets each line, where it goes further, and where it differs.
 

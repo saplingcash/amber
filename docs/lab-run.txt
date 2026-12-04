@@ -1,4 +1,4 @@
-Every ZEC Recoverable: local lab run (simulated chain, test keys only)
+Amber: local lab run (simulated chain, test keys only)
 
 Parameters: commitment depth 6 blocks, dispute window 30 blocks, first claim window 200 blocks
 

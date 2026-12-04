@@ -1,4 +1,4 @@
-# Lab results
+# Amber: lab results
 
 Runs of 2026-10-24 on an Apple M3 Pro, release build for the measurements. Everything runs on a simulated chain with test keys. The full transcript of the demo is in [lab-run.txt](lab-run.txt).
 

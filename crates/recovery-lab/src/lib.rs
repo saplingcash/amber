@@ -7,6 +7,7 @@
 //! Research code. Local test data only.
 
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 
 pub mod chain;
 pub mod rng;

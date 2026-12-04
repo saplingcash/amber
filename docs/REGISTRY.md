@@ -1,4 +1,4 @@
-# The registration transaction
+# Amber: the registration transaction
 
 A registration is the one part of this design that anyone can use today, with no network upgrade. It's a normal Zcash transaction with one extra OP_RETURN output. It is worth nothing until a future upgrade adopts the recovery rules. After that, it lets an owner reclaim coins whose public key is already on chain, after the elliptic curve spends are switched off.
 
