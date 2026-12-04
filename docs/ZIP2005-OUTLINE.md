@@ -67,7 +67,7 @@ Non requirements: ZIP 2005 does not require privacy against a discrete logarithm
 3. **Transparent funds**, about 70% of supply: HD wallets by their m/44'/133' node, never seen keys, and registrations made before any break, with a draft for ZIP 2007.
 4. **Orchard 0x02 and Sapling notes**, which ZIP 2005 expects to lose: recoverable through a type N registration made before any break. Sprout: every binding primitive is SHA-256, analysed in DESIGN 6.7 for review.
 5. **The switch**: one rule that turns off every elliptic curve protocol, thrown by a governance height or by a canary.
-6. **A landing place**: outputs locked by SLH-DSA (FIPS 205).
+6. **A landing place**: Bonsai outputs, or outputs locked by SLH-DSA (FIPS 205) as the fallback.
 7. **Counterfeit before the switch**: a first claim window, senior and junior tiers by note age, never more than each pool holds.
 8. **Concrete rules**: byte layouts, consensus fees, per block caps, stamps, and measured parameters.
 9. **Evidence**: a lab with an adversary that knows every discrete logarithm, test vectors, and real private tier receipts with their costs, aggregated by hash based recursion so that no pairing based proof is ever trusted.

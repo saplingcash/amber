@@ -51,7 +51,8 @@ Revealed script
 
 Post-quantum destination
 
-: A 32-byte value $\mathsf{dest}$ identifying who can spend a pay to
+: A 32-byte value $\mathsf{dest}$ identifying the output a claim lands on: a
+  Bonsai public key whenever a Bonsai output type is enabled, else a pay to
   post-quantum key hash (P2PQ) output, as defined in
   [Post-quantum landing outputs](#post-quantum-landing-outputs).
 
@@ -156,7 +157,7 @@ explicit so holders can close it themselves before the switch.
    adversary cannot be told apart from the holder.
 3. Recovery of top-level P2PK, bare multisig and nonstandard outputs. On
    2026-10-24 unspent top-level P2PK outputs held about 789 ZEC.
-4. Normal payments after the switch beyond the P2PQ landing outputs.
+4. Normal payments after the switch beyond the landing outputs.
 5. Privacy against a discrete-logarithm-breaking adversary for past
    transactions.
 
@@ -202,10 +203,46 @@ Personalizations used in this ZIP:
 | key tag | `ZcashRecov_KeyTg` |
 | type T registration | `ZcashRecov_RegTr` |
 | P2PQ destination | `ZcashRecov_P2PQ_` |
+| landing descriptor | `ZcashRecov_PQLnd` |
 | Merkle node | `ZcashRecov_Merkl` |
 | stamp | `ZcashRecov_Stamp` |
 
 ## Post-quantum landing outputs
+
+### Bonsai landing
+
+When the consensus rules enable a Bonsai (ZPQ-SHA2-160) output type,
+[^bonsai] a claim lands on a 40-byte Bonsai public key
+$\mathsf{S} \,||\, \mathsf{PK.root}$ as Bonsai's specification defines it,
+and
+
+$$\mathsf{dest} = \mathsf{H}_{\texttt{"ZcashRecov\_PQLnd"}}(\mathsf{descriptor})$$
+
+where $\mathsf{descriptor}$, version 1, is:
+
+| Bytes | Field | Value |
+|---|---|---|
+| 1 | $\mathsf{kind}$ | 0x02 (Bonsai); other values are reserved |
+| 1 | $\mathsf{labelLen}$ | length of $\mathsf{keyLabel}$ |
+| $\mathsf{labelLen}$ | $\mathsf{keyLabel}$ | Bonsai's ASCII key label, `ZPQ-SHA2-160/key/v4` (19 bytes) for the current profile |
+| 64 | $\mathsf{paramHash}$ | SHA-512 of Bonsai's 167-byte parameter block P, `3051b200db3eff5d1829d183a981b7f6508f8c86959d553b00624b337f8f4498e7b4dcb187101ad3ee00c6288f80a52738420a54fb1181a4acf76a9cedaf1f10` for the current profile |
+| 40 | $\mathsf{pk}$ | $\mathsf{S} \,||\, \mathsf{PK.root}$ |
+
+A claim that lands on a Bonsai key carries its $\mathsf{descriptor}$. It is
+valid only if the descriptor hashes to $\mathsf{dest}$, its kind is 0x02, and
+its $\mathsf{keyLabel}$ and $\mathsf{paramHash}$ are those of a Bonsai profile
+the consensus rules enable at that height. The landing output is a Bonsai
+output paying $\mathsf{pk}$.
+
+Bonsai changes $\mathsf{paramHash}$ with any parameter or label in P, and its
+key label with any other change to the construction. Either gives a different
+descriptor and a different $\mathsf{dest}$, so a destination made under one
+profile is never accepted under another.
+
+The landing key MUST be a fresh Bonsai key whose public seed $\mathsf{S}$ is
+chosen as Bonsai's specification requires, used for no other key.
+
+### P2PQ landing (fallback)
 
 A P2PQ output is a pair $(\mathsf{value}, \mathsf{dest})$ with
 $\mathsf{dest} = \mathsf{H}_{\texttt{"ZcashRecov\_P2PQ\_"}}(\mathsf{pk})$, where
@@ -216,9 +253,12 @@ SLH-DSA-SHA2-128s signature over the transaction's signature digest, with the
 context string `Zcash P2PQ v1`. The validator checks that $\mathsf{pk}$ hashes
 to $\mathsf{dest}$ and that the signature verifies.
 
-From $\mathsf{RecoverySwitchHeight}$, P2PQ outputs MAY be created by claims,
-by coinbase transactions, by canaries, and by transactions spending P2PQ
-outputs. Before $\mathsf{RecoverySwitchHeight}$ they MUST NOT be created.
+P2PQ outputs MUST NOT be created before $\mathsf{RecoverySwitchHeight}$. From
+$\mathsf{RecoverySwitchHeight}$ they MAY be created by claims, by coinbase
+transactions, by canaries, and by transactions spending P2PQ outputs, only if
+no Bonsai output type is enabled at $\mathsf{RecoverySwitchHeight}$, or, for
+a claim, if its destination was fixed by a registration mined before a Bonsai
+output type was enabled.
 
 P2PQ outputs are carried in a dedicated bundle of the extensible transaction
 format. [^zip-0248] Its value balance entry and its contribution to the
@@ -246,8 +286,8 @@ $$\mathsf{C} = \mathsf{H}_{\texttt{"ZcashRecov\_Commt"}}(\mathsf{anchorType} \,|
 
 where $\mathsf{salt}$ is 32 random bytes and
 $\mathsf{terms} = \mathsf{payDest} \,||\, \mathsf{I2LEOSP}_{64}(\mathsf{payAmount})$
-is 40 bytes naming an optional payment, out of the claimed value, to the P2PQ
-destination $\mathsf{payDest}$, for example to an aggregator that posted the
+is 40 bytes naming an optional payment, out of the claimed value, to the
+landing destination $\mathsf{payDest}$, for example to an aggregator that posted the
 commitment. $\mathsf{terms}$ is all zero bytes when there is no payment.
 
 ### Commitment bundle
@@ -344,10 +384,11 @@ For a claim in a block at height $h$:
    It is fixed by consensus and is not a field of the claim. Let $V$ be the
    sum of the claimed outputs' values. $V$ MUST be at least
    $\mathsf{fee} + \mathsf{payAmount}$.
-3. The claim creates a P2PQ output to $\mathsf{dest}$ of value
+3. The claim creates a landing output to $\mathsf{dest}$ of value
    $V - \mathsf{fee} - \mathsf{payAmount}$ and, if $\mathsf{payAmount} > 0$,
-   a P2PQ output of value $\mathsf{payAmount}$ to $\mathsf{payDest}$. Both
-   are landing outputs of the claim.
+   a landing output of value $\mathsf{payAmount}$ to $\mathsf{payDest}$. Both
+   are landing outputs of the claim, each a Bonsai or a P2PQ output as
+   [Post-quantum landing outputs](#post-quantum-landing-outputs) requires.
 
 ### HD anchors (anchorType = 0x02)
 
@@ -452,8 +493,10 @@ from the first outpoint's landing.
 ### Turnstile
 
 The sum of the values of all current claims MUST NOT exceed the transparent
-chain value pool balance at $\mathsf{RecoverySwitchHeight}$. Claimed value
-leaves the transparent chain value pool and enters the P2PQ value pool. A
+chain value pool balance at $\mathsf{RecoverySwitchHeight}$. Claimed value that
+lands on a P2PQ output leaves the transparent chain value pool and enters the
+P2PQ value pool; claimed value that lands on a Bonsai output stays in the
+transparent chain value pool. A
 voided landing returns its value to the claimable total.
 
 ### Limits
@@ -488,7 +531,7 @@ This ZIP is deployed with $\mathsf{RecoverySwitchHeight}$ unset. It is set by:
 2. a canary.
 
 A canary bundle contains a curve identifier (1 byte), a 32-byte scalar $x$ and
-a 32-byte P2PQ destination. It is valid if $[x]\,\mathsf{G} = \mathsf{P_{canary}}$,
+a 32-byte landing destination. It is valid if $[x]\,\mathsf{G} = \mathsf{P_{canary}}$,
 where $\mathsf{G}$ is the curve's standard generator and
 $\mathsf{P_{canary}}$ is obtained by hashing the ASCII string
 `Zcash quantum canary v1` to the curve. When a block contains a valid canary
@@ -510,8 +553,8 @@ query in superposition. Every bound below is a generic search bound.
 1. A1. BLAKE2b-256, SHA-256, RIPEMD-160 and HMAC-SHA512 behave as random
    oracles. Grover search for a preimage of an $n$-bit output costs about
    $2^{n/2}$ quantum queries.
-2. A2. SLH-DSA-SHA2-128s is existentially unforgeable against quantum
-   adversaries.
+2. A2. SLH-DSA-SHA2-128s, and ZPQ-SHA2-160 where claims land on it, are
+   existentially unforgeable against quantum adversaries.
 3. A3. Proof of work consensus holds: an adversary cannot rewrite more than
    600 blocks.
 4. A4. The switch is set before the adversary has spent the outputs it wants.
@@ -643,18 +686,22 @@ pool. Shielded pools can hold counterfeit value made before the switch, and
 claims on them settle under a separate rule (a first claim window, then
 senior and junior tiers by note age, pro rata within each).
 
-## Why P2PQ and not another post-quantum output
+## Why Bonsai first, and P2PQ as the fallback
 
-P2PQ is the smallest landing that lets this ZIP stand alone. Opt-in
-post-quantum transparent outputs have since been proposed, among them a
-hash-based signature checked by new opcodes in the v7 transparent bundle
-[^bonsai] and SLH-DSA signature opcodes. If one of them is active when this
-ZIP is adopted, recovered value should land on it instead: the claim's
-destination commits to that output's encoding, and the claim rules are
-otherwise unchanged. The changes at the recovery switch already leave such
-outputs and their spends valid. A script that requires both an ECDSA and a
-post-quantum signature cannot be spent after the switch; one that accepts
-either is spent through its post-quantum branch.
+Recovered value should land where the network's other post-quantum value
+lives, so a claim lands on Bonsai whenever a Bonsai output type is enabled.
+[^bonsai] P2PQ is the smallest landing that lets this ZIP stand alone if
+Bonsai does not ship; FIPS 205 is a fixed standard, which also suits
+registrations that fix a destination years ahead.
+
+The descriptor names Bonsai's profile by its key label and parameter hash, the
+two values Bonsai itself changes when its construction or parameters change,
+so a destination can never be read under a profile it was not made for.
+
+The changes at the recovery switch leave Bonsai outputs and their spends valid.
+A script that requires both an ECDSA and a post-quantum signature cannot be
+spent after the switch; one that accepts either is spent through its
+post-quantum branch.
 
 ## Per outpoint landings
 

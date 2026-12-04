@@ -190,6 +190,43 @@ pub fn all() -> Value {
         "op_return_script": hex::encode(Registration::Note(n_root).to_script()),
     });
 
+    // A claim that lands on a Bonsai public key: the public test key from
+    // github.com/valargroup/bonsai, vectors/pk.bin at commit 1459046f. Its own
+    // generator, so every vector above is unchanged.
+    let bonsai_landing = {
+        use zcash_recovery::landing::{
+            bonsai_descriptor, bonsai_dest, zpq_sha2_160_parameter_block, ZPQ_SHA2_160_V4,
+        };
+        let pk: [u8; 40] = hex::decode(BONSAI_TEST_PUBLIC_KEY)
+            .expect("hex")
+            .try_into()
+            .expect("40 bytes");
+        let mut rng = DetRng::new("amber bonsai landing vector v1");
+        let anchor = Anchor::TransparentHd {
+            key: rng.bytes32(),
+            chain_code: rng.bytes32(),
+        };
+        let salt = rng.bytes32();
+        let dest = bonsai_dest(&ZPQ_SHA2_160_V4, &pk);
+        let terms = zcash_recovery::Terms::NONE;
+        json!({
+            "bonsai_source": "github.com/valargroup/bonsai commit 1459046f4667ac9a561af0fd474d423cd8305fe4, vectors/pk.bin",
+            "bonsai_public_key": BONSAI_TEST_PUBLIC_KEY,
+            "bonsai_public_key_sha256": "e210d95dc92cebf6b15530b2798cd4d80b1fcdccab294191628a5d00590f1269",
+            "key_label": String::from_utf8_lossy(ZPQ_SHA2_160_V4.key_label),
+            "parameter_block": hex::encode(zpq_sha2_160_parameter_block()),
+            "parameter_hash": hex::encode(ZPQ_SHA2_160_V4.param_hash),
+            "landing_descriptor": hex::encode(bonsai_descriptor(&ZPQ_SHA2_160_V4, &pk)),
+            "dest": hex::encode(dest),
+            "anchor_type": anchor.type_byte(),
+            "anchor_material": hex::encode(anchor.material()),
+            "salt": hex::encode(salt),
+            "terms": hex::encode(terms.bytes()),
+            "commitment": hex::encode(anchor.commitment(&dest, &salt, &terms)),
+            "key_tag": hex::encode(anchor.key_tag()),
+        })
+    };
+
     json!({
         "description": "Test vectors for the recovery rules in docs/DESIGN.md and zips/draft-transparent-quantum-recovery.md. Hashes are BLAKE2b-256 with the personalizations in crates/zcash-recovery/src/hash.rs.",
         "commitments": commitments,
@@ -202,5 +239,11 @@ pub fn all() -> Value {
         "type_n_registration": type_n_registration,
         "rehashed_ironwood_leaf": ironwood_leaf,
         "stamp": stamp,
+        "bonsai_landing": bonsai_landing,
     })
 }
+
+/// Bonsai's public test key (vectors/pk.bin at commit 1459046f of
+/// github.com/valargroup/bonsai): S || PK.root, 40 bytes.
+pub const BONSAI_TEST_PUBLIC_KEY: &str =
+    "c7dafd90b356690c2fc2e5f89bbe5174172acde077a719deace0852d8a65eec1bbb72d4c40759d07";

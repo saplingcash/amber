@@ -17,6 +17,7 @@ pub mod anchor;
 pub mod canary;
 pub mod hash;
 pub mod ironwood;
+pub mod landing;
 pub mod p2pq;
 pub mod registry;
 pub mod transparent;
@@ -123,4 +124,7 @@ pub enum Error {
     /// A canary does not verify.
     #[error("invalid canary")]
     InvalidCanary,
+    /// A landing descriptor is malformed or names a landing the network has not enabled.
+    #[error("invalid landing")]
+    InvalidLanding,
 }

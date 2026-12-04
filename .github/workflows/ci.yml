@@ -30,3 +30,5 @@ jobs:
         run: |
           cargo run --release -p recovery-lab --bin recovery-vectors
           git diff --exit-code vectors/
+      - name: Bonsai landing vector, checked independently in Python
+        run: python3 -I vectors/check_bonsai_landing.py

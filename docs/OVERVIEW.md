@@ -17,7 +17,7 @@ New post-quantum signatures fix this for coins that move to a new kind of output
 3. **Commit, wait, reveal.** The holder first posts a hash that commits to the secret and to where the coins should go, waits 1,440 blocks, then reveals. Someone who copies the reveal from the mempool is too late, because the earlier commitment already fixed the destination.
 4. **Hashes only.** Validators check every claim with hashes and the key derivations that already exist. Safety doesn't wait for a post-quantum proof system. A private version, where the holder doesn't show which coins are theirs, uses hash based STARK proofs on top.
 5. **Fair settlement.** A shielded pool could hold counterfeit value made before the switch. So shielded claims are paid together at the end of a first window, older notes first, and never more than the pool holds.
-6. **A safe landing.** Recovered coins land on a post-quantum output: whichever one the network has adopted by then, or a minimal one defined here.
+6. **A safe landing.** Recovered coins land on a post-quantum output: a Bonsai key when Bonsai is live, else a minimal one defined here.
 
 ## What a holder does
 
@@ -33,7 +33,7 @@ A local test chain with real Orchard notes and BIP 32 keys, five holders, and an
 2. The attacker tried 15 kinds of attack and got 0 ZEC after the switch.
 3. An Ironwood claim checks in about 2 ms. A seed phrase wallet claim in about 0.1 ms.
 4. A private claim is a 224 KB proof that checks in about 10 ms. 32 of them fold into one 312 KB proof that also checks in about 10 ms.
-5. 39 tests pass, and test vectors let anyone check their own code.
+5. 40 tests pass, and test vectors let anyone check their own code.
 
 ## How it fits with other work
 

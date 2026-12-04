@@ -22,7 +22,7 @@ This design fills all four with one framework:
    2. *Private recovery* replaces the reveal with a post quantum zero knowledge proof: the ZIP 2005 Recovery Statement for Ironwood, and analogous statements for transparent keys. It is added when a post quantum proof system is chosen. It needs no commitment and no delay.
 4. **A pre switch registry.** A standard format, usable today with no consensus change, that lets holders of keys or notes that cannot otherwise be protected (revealed transparent keys, P2SH multisig, Sapling and Orchard notes) fix their ownership and note openings while discrete logarithms are still hard.
 5. **A trigger.** A governance activation height, plus a canary: a transaction that shows a discrete logarithm of a nothing up my sleeve point throws the switch automatically from the next block.
-6. **A landing.** Recovered value lands in a pay to post quantum key hash output (SLH-DSA, FIPS 205). Later it can move into a post quantum shielded pool once one exists.
+6. **A landing.** Recovered value lands on a Bonsai public key whenever a Bonsai output type exists, else in a pay to post quantum key hash output (SLH-DSA, FIPS 205). Later it can move into a post quantum shielded pool once one exists.
 
 The key observation is that the hash bindings ZIP 2005 introduced for zero knowledge recovery can also be checked in the open. A discrete logarithm adversary cannot find a spending key whose hash derivations produce a given address, and cannot reopen a recoverable note commitment. So the safety of recovery does not have to wait for the choice of a post quantum proof system. Only its privacy does.
 
@@ -57,7 +57,7 @@ With discrete logarithms it can (ZIP 2005, section "Effects of discrete-logarith
 ### 3.2 Assumptions
 
 1. BLAKE2b, BLAKE2s, BLAKE3, SHA-256, SHA-512, HMAC-SHA512 and RIPEMD-160 behave as random oracles against quantum adversaries, with security reduced by Grover (preimage search of an n bit hash costs about 2^(n/2) quantum queries).
-2. SLH-DSA (FIPS 205) is a secure signature scheme against quantum adversaries.
+2. SLH-DSA (FIPS 205), and Bonsai where claims land on it (section 8.1), are secure signature schemes against quantum adversaries.
 3. Proof of work consensus keeps working (Equihash relies on BLAKE2b, not on discrete logarithms).
 4. The switch is thrown before the adversary has done damage it cannot undo. Funds it stole or counterfeited before the switch are outside this design, beyond the turnstile bound.
 
@@ -114,7 +114,7 @@ where:
 1. `anchor_type` is one byte (0x01 Ironwood sk, 0x02 transparent HD node, 0x03 transparent preimage), `len` is the length of the material as a 4 byte little endian integer, and `anchor_material` is the anchor's encoding (section 6), for example the 32 byte sk. The length keeps preimages of different lengths from colliding.
 2. `dest` is the 32 byte destination: the hash of an SLH-DSA public key for a pay to post quantum output (section 8).
 3. `salt` is 32 random bytes.
-4. `terms` is 40 bytes: an optional payment out of the claimed value (a P2PQ destination and an amount, for example for an aggregator), all zero if none. Fixing it in the commitment means nobody who sees the revealed anchor can change it.
+4. `terms` is 40 bytes: an optional payment out of the claimed value (a landing destination, section 8, and an amount, for example for an aggregator), all zero if none. Fixing it in the commitment means nobody who sees the revealed anchor can change it.
 
 Commitments are hiding (by the salt) and binding (by BLAKE2b). They reveal nothing about which funds they cover. A commitment bundle carries 1 to 8 items: commitments, or BLAKE2b Merkle roots of up to 2^16 commitments each (an aggregator's bundle). A commitment under a root is opened with its Merkle path, and its position adds the leaf index.
 
@@ -311,16 +311,44 @@ The prototype in crates/recovery-private carries all three statements on RISC Ze
 2. **Proving cost.** The transparent statements take about 3.7M and 11.5M cycles. The Ironwood statement takes about 118M cycles: 7 h 43 min to prove on 4 CPU cores, with every statement verifying in about 10 ms. Almost all of it is Pallas arithmetic (the scalar multiplications and Sinsemilla) done in software, because the zkVM has no Pallas accelerator. A holder proves once per claim, so the cost is borne off chain.
 3. **Statement fit.** Each journal matched the open check on the same data, so the private tier enforces the same rules as the open tier, plus one public bit (senior or not) for settlement.
 
-## 8. Landing: pay to post quantum key hash
+## 8. Landing: Bonsai, or P2PQ as the fallback
 
-Recovered value lands in a P2PQ output: `(value, dest)` where `dest = BLAKE2b-256("ZcashRecov_P2PQ_", pk)` and pk is an SLH-DSA-SHA2-128s public key (32 bytes). Spending a P2PQ output requires an SLH-DSA signature (7,856 bytes) over the transaction's signature digest.
+Recovered value lands on a post quantum transparent output. The claim's `dest`, fixed by its commitment or its registration, is 32 bytes: the hash of what the value lands on. The claim rules in section 5 never depend on which output that is.
 
-1. P2PQ outputs can be created by claims, by canaries (the bounty), by coinbase and funding streams after the switch, and by spends of P2PQ outputs.
-2. After the switch, P2PQ outputs can be spent to P2PQ outputs, or into any post quantum shielded pool once one is enabled.
+### 8.1 Bonsai, whenever a Bonsai output type exists
+
+Bonsai (ZPQ-SHA2-160) is an opt in hash based signature for transparent outputs, checked by new opcodes in the v7 transparent bundle: a 40 byte public key and a 7,812 byte signature (reference 21). When the consensus rules enable a Bonsai output type, a claim lands on a Bonsai public key:
+
+```
+descriptor = 0x02 || len(key_label) || key_label || SHA-512(P) || S || PK.root
+dest       = BLAKE2b-256("ZcashRecov_PQLnd", descriptor)
+```
+
+| Bytes | Field | Value for ZPQ-SHA2-160 today |
+|---|---|---|
+| 1 | kind | 0x02, Bonsai. Other values are reserved for later landings |
+| 1 | len(key_label) | 19 |
+| 19 | key_label | ASCII `ZPQ-SHA2-160/key/v4`, Bonsai specification section 4 |
+| 64 | SHA-512(P) | the hash of Bonsai's 167 byte parameter block P, `3051b200…cedaf1f10` as Bonsai's specification publishes it |
+| 40 | S \|\| PK.root | the Bonsai public key exactly as its specification defines it: the public seed S, then the hypertree root PK.root |
+
+The descriptor is 125 bytes for this profile. The reveal carries it. Validators check that it hashes to `dest`, that its key label and parameter hash are those of a Bonsai profile the consensus rules enable, and then create a Bonsai output paying `S || PK.root`, encoded as Bonsai's output type defines.
+
+**Versioned, never reinterpreted.** Bonsai changes SHA-512(P) whenever any parameter or label in P changes, and changes the key label whenever the construction changes in a way P does not describe. Either change gives a different descriptor and a different `dest`. A destination made for one Bonsai profile is refused under another; it is never read as a key it was not made for. A holder with an anchor of class S whose commitment names a profile the network does not enable commits again to one it does.
+
+**Rules for the landing key.** It is a fresh Bonsai key. Its public seed S is chosen at random for this key alone, as Bonsai's specification requires, and its mode (regular or custody) is kept with the seed. A landing key signs a few times, well inside Bonsai's modeled signing budget.
+
+Payment terms (section 5.1, item 4) name their `pay_dest` the same way.
+
+### 8.2 P2PQ, the fallback
+
+If no Bonsai output type is enabled at the switch, recovered value lands in a P2PQ output: `(value, dest)` where `dest = BLAKE2b-256("ZcashRecov_P2PQ_", pk)` and pk is an SLH-DSA-SHA2-128s public key (32 bytes). Spending a P2PQ output requires an SLH-DSA signature (7,856 bytes) over the transaction's signature digest.
+
+1. P2PQ outputs are enabled from the switch only if no Bonsai output type is enabled then, or for a claim whose destination was fixed by a registration made before a Bonsai output type was enabled. A registration fixes its destination for years, and FIPS 205 is a fixed standard, so a registration made before Bonsai ships should name a P2PQ key.
+2. When enabled, P2PQ outputs can be created by claims, by canaries (the bounty), by coinbase and funding streams after the switch, and by spends of P2PQ outputs, and can be spent to P2PQ outputs, to Bonsai outputs, or into any post quantum shielded pool once one is enabled.
 3. Before the switch, P2PQ outputs are not enabled. This keeps the design from adding a new transparent payment type to today's Zcash. Whether to enable them earlier as optional cold storage is a separate decision for the community.
-4. If the network already has a post quantum transparent output when the switch comes, recovered value lands there and P2PQ is not needed. Two are proposed as of December 2026: Bonsai, an opt in hash based signature (40 byte key, 7,812 byte signature) checked by new opcodes in the v7 transparent bundle, and SLH-DSA signature opcodes in a plan for the upgrade after NU7. A claim's destination would then commit to that output's encoding instead of a P2PQ key. Nothing else in the claim rules changes, and a landing key signs only a few times, well inside Bonsai's signing budget. P2PQ stays specified so the design stands alone if neither ships.
 
-SLH-DSA is chosen for its conservative assumptions: hashes only. The landing is deliberately minimal. Privacy after the switch comes from a post quantum shielded pool, which this design leaves to separate work and should be ready before the switch if possible.
+SLH-DSA is chosen for the fallback for its conservative assumptions: hashes only. P2PQ stays specified so the design stands alone if Bonsai does not ship. Privacy after the switch comes from a post quantum shielded pool, which this design leaves to separate work and should be ready before the switch if possible.
 
 ## 9. The switch and its triggers
 
@@ -330,7 +358,7 @@ From the switch height:
 
 1. Transparent inputs authorized by ECDSA are invalid. Inputs authorized only by a post quantum signature (P2PQ, or an opt in output type such as Bonsai) stay valid. A script that needs both an ECDSA and a post quantum signature can no longer be spent; one that accepts either is spent through its post quantum branch.
 2. Sapling, Orchard and Ironwood spends are invalid, and so are new outputs to those pools.
-3. Recovery claims, P2PQ outputs and P2PQ spends become valid.
+3. Recovery claims become valid, and so do P2PQ outputs and spends where section 8.2 enables them.
 4. Coinbase and funding stream outputs must be post quantum outputs: P2PQ or another post quantum transparent output the network has enabled, or a post quantum shielded pool.
 
 The rules ship dormant in a regular network upgrade (stage 2 in section 13), with the switch height unset.
@@ -339,7 +367,7 @@ The rules ship dormant in a regular network upgrade (stage 2 in section 13), wit
 
 1. **Governance.** A network upgrade, which can be very small, sets the switch height. ZIP 2005 stresses that the old protocols must be switched off before attacks become feasible, and Dev Ojha's forum position is the same: freeze all pools that are not quantum sound before cryptographically relevant quantum computers arrive (forum topic 55223, post 1, 2026-04-03). This is the expected path: a planned switch well ahead of any credible quantum computer.
 2. **Canary.** A canary bundle contains a curve identifier and a scalar x such that `[x] G = P_canary` for that curve, where P_canary is a nothing up my sleeve point. P_canary is derived by hashing to the curve from the string "Zcash quantum canary v1" (secp256k1, Jubjub, BLS12-381 G1, Pallas, Vesta). Verifying it costs one scalar multiplication. A valid canary bundle sets the switch height to the next block. Nobody knows x for a hash to curve point, so a canary can only appear if discrete logarithms on that curve have been broken, by any means. One discrete logarithm per curve is enough to break Balance in that curve's pools, so this is the right threshold.
-3. **Canary bounty.** Anyone may donate to a consensus held canary bounty pool, paid out to the canary bundle's P2PQ destination. The bounty gives someone who finds a discrete logarithm a reason to reveal it rather than use it. A bounty paid through an ordinary P2PK output would not work, because the switch disables exactly that kind of spend.
+3. **Canary bounty.** Anyone may donate to a consensus held canary bounty pool, paid out to the canary bundle's landing destination (section 8). The bounty gives someone who finds a discrete logarithm a reason to reveal it rather than use it. A bounty paid through an ordinary P2PK output would not work, because the switch disables exactly that kind of spend.
 
 The canary is a tripwire, not a guarantee. A careful adversary would not reveal a discrete logarithm. The governance trigger remains primary.
 
@@ -364,6 +392,37 @@ What the design does not protect:
 3. Privacy of past transactions against an adversary that knows the receiving address.
 
 Grover: Hash160 preimages cost about 2^80 quantum queries per target, and BLAKE2b-256 preimages about 2^128. Both are far beyond any published estimate. This design adds no new reliance on 160 bit security beyond what transparent addresses already have.
+
+### 10.1 What is and is not proven
+
+No proof covers the whole design. This section says which statements are claimed, which rest on a model or a measurement, and which are open.
+
+**Claimed.** Under the assumptions in 3.2 (hash functions behave as random oracles, the switch comes before the adversary has done damage it cannot undo) and the 600 block rollback limit:
+
+1. An adversary with every discrete logarithm cannot claim a coin whose holder has an anchor of class S under 6.1 to 6.3, because every anchor is a hash or key derivation preimage that a discrete logarithm does not give.
+2. Nobody can redirect a claim after its reveal, because the destination and terms are fixed by a commitment made at least 1,440 blocks earlier.
+3. Transparent claims never pay out more than the transparent outputs unspent at the switch, and shielded claims never more than each pool holds.
+4. A landing destination binds one Bonsai profile and one key: a different key, parameter block or key label gives a different `dest` (section 8.1).
+
+Nothing more is claimed. In particular, counterfeit value made before the switch is bounded by settlement, not excluded (5.7).
+
+**Modeled or measured, not proven.**
+
+1. The 15 attack kinds in the lab, run by an adversary that is handed every discrete logarithm, and the 40 tests (RESULTS.md). They show the rules behave as written against the attacks we thought of. They are not a proof that no other attack exists.
+2. The parameters: the 1,440 block delay, the 103,680 block dispute window, the per block caps and the stamp target come from measured rates and chain data, not from a security bound.
+3. The landing key's signing budget is Bonsai's own model (reference 21, security notes). Bonsai states that no proof covers its whole scheme.
+
+**Not proven.**
+
+| Component | Assumption | Closest published argument | Gap |
+|---|---|---|---|
+| Open Ironwood claims (6.1, 6.2) | The key derivations and note commitment are one way and binding | ZIP 2005's security arguments, written for a witness that stays hidden inside a proof | Whether they carry over when the witness is revealed in the open (section 14, point 1) |
+| HD claims (6.3) | HMAC-SHA512 is a PRF; hardened BIP 32 derivation hides the parent node | BIP 32's own design argument | The theft argument in the ZIP draft's security analysis has had no outside review (point 4) |
+| Registrations (6.5, 6.6) | A registration made before the break is earlier than any forged one | None | Whether type N registrations restore binding for 0x02 Orchard and Sapling notes (point 2) |
+| Settlement (5.7) | Counterfeit cannot be told apart from honest value | None | Whether any observable separates them, and whether the rule is the right shape (point 6) |
+| Private tier (7) | The RISC Zero STARK is sound and the guest programs check the statements as written | RISC Zero's published proof system documentation | No review of the guests or of the statements (points 5, 8, 10) |
+| Canary (9.2) | Nobody knows the discrete logarithm of a hash to curve point | Standard nothing up my sleeve reasoning; RFC 9380 for secp256k1 | Suites for Jubjub and BLS12-381 are not chosen (point 7); a careful adversary need not reveal a break |
+| Landing (8) | BLAKE2b-256 resists second preimages; Bonsai or SLH-DSA is unforgeable | FIPS 205 for SLH-DSA; Bonsai's security notes for ZPQ-SHA2-160 | Bonsai claims no proof for its whole scheme, and Amber adds none |
 
 ## 11. Costs
 
@@ -392,7 +451,7 @@ Per block caps, from these measurements: at most 200 claimed shielded notes per 
 7. **ZIP 318 (Draft).** It specifies a wallet migration from Orchard to Ironwood. Migration remains the first recommendation for every holder. This design is the safety net for those who do not migrate.
 8. **ZIP 312 (FROST).** FROST keys use the qsk branch (6.2).
 9. **Shielded assets.** ZIP 2005 states that its Recovery Protocol would also allow recovering notes made under the ZSA extension to the Orchard protocol (ZIPs 226 and 227), if that were deployed. Claims would then add an asset field.
-10. **Bonsai and other post quantum transparent signatures.** They protect coins that move to a new output before a break. This design covers the coins that do not move, the switch and its trigger. The two fit: recovered value can land on such an output (section 8, item 4), its inputs stay valid after the switch (9.1), and registrations work in any transaction, v7 included.
+10. **Bonsai and other post quantum transparent signatures.** They protect coins that move to a new output before a break. This design covers the coins that do not move, the switch and its trigger. The two fit: recovered value lands on a Bonsai key whenever a Bonsai output type exists (section 8.1), its inputs stay valid after the switch (9.1), and registrations work in any transaction, v7 included.
 11. **Epoch (Shielded Labs).** A post quantum shielded pool in research, with a choice between a hash based STARK and a lattice based SNARK planned by the end of January 2027 and a production implementation targeted by the end of 2027 (Shielded Labs, 2026-10-01 and 2026-11-25). Epoch is where shielded ZEC can live after the switch; this design is how existing ZEC gets there. Recovered value should be able to land in it directly once it exists, as for Tachyon in item 4, and its notes will need their own recoverability argument only if they rest on assumptions a future break could reach.
 
 ### 12.1 ZIP 2005's Recovery Protocol, point by point
@@ -488,3 +547,4 @@ For the community:
 18. Zcash Community Forum, topic 49554, post 118 (Jack Grigg, 2025-07-26). https://forum.zcashcommunity.com/t/49554/118
 19. D. Hopwood and J. Grigg, Quantum recoverability (draft, HackMD), section "Decisions from R&D Meeting 2025-04-02", read 2026-10-24. https://hackmd.io/fF6D7THmRDamvyAAsJN5yw
 20. CVE-2019-7167, the BCTV14 counterfeiting vulnerability in Sprout. https://nvd.nist.gov/vuln/detail/CVE-2019-7167
+21. Bonsai (ZPQ-SHA2-160), specification (docs/spec.md) and security notes (docs/security.md), commit 1459046f, read 2026-12-04. https://github.com/valargroup/bonsai

@@ -17,6 +17,8 @@ pub const PERS_REG_TRANSPARENT: &[u8; 16] = b"ZcashRecov_RegTr";
 pub const PERS_REG_NOTE: &[u8; 16] = b"ZcashRecov_RegNt";
 /// Personalization for P2PQ destinations.
 pub const PERS_P2PQ: &[u8; 16] = b"ZcashRecov_P2PQ_";
+/// Personalization for landing destinations other than P2PQ (a Bonsai public key).
+pub const PERS_LANDING: &[u8; 16] = b"ZcashRecov_PQLnd";
 /// Personalization for Merkle tree nodes over commitments.
 pub const PERS_MERKLE: &[u8; 16] = b"ZcashRecov_Merkl";
 /// Personalization for proof of work stamps on fee free commitment bundles.
@@ -178,6 +180,7 @@ mod tests {
             PERS_REG_TRANSPARENT,
             PERS_REG_NOTE,
             PERS_P2PQ,
+            PERS_LANDING,
             PERS_MERKLE,
             PERS_STAMP,
             PERS_IRONWOOD_LEAF,

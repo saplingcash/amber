@@ -38,7 +38,7 @@ The network ships the recovery rules switched off. When a quantum computer, or a
                                                                            v
                                                                  6. Land
                                                                     on a post-quantum output:
-                                                                    Bonsai or NU8's SLH-DSA if live,
+                                                                    a Bonsai key if Bonsai is live,
                                                                     else a minimal SLH-DSA output
 ```
 
@@ -54,7 +54,7 @@ cargo test --workspace --release
 cargo run --release -p recovery-lab --bin recovery-demo
 ```
 
-The tests run the 39 checks below. The demo prints a full run with five holders and an adversary that knows every discrete logarithm; [docs/lab-run.txt](docs/lab-run.txt) is a recorded run. The private tier is a separate workspace and needs the RISC Zero toolchain: see [crates/recovery-private](crates/recovery-private).
+The tests run the 40 checks below. The demo prints a full run with five holders and an adversary that knows every discrete logarithm; [docs/lab-run.txt](docs/lab-run.txt) is a recorded run. The private tier is a separate workspace and needs the RISC Zero toolchain: see [crates/recovery-private](crates/recovery-private).
 
 ## Results
 
@@ -62,7 +62,7 @@ From [docs/RESULTS.md](docs/RESULTS.md). Measured on an Apple M3 Pro, release bu
 
 | What | Result |
 |---|---|
-| Tests | 39 pass. CI also checks fmt, clippy, docs, and that the vectors match the generator |
+| Tests | 40 pass. CI also checks fmt, clippy, docs, and that the vectors match the generator |
 | Attacks by an adversary that knows every discrete log | 15 kinds tried, 0 ZEC taken after the switch |
 | Honest holders | the four with an anchor recover their value minus a fixed fee; the fifth (exposed key, no seed, never registered) stays frozen, and nobody can take it |
 | Ironwood open check | about 2 ms per note |

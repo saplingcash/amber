@@ -24,7 +24,7 @@ The output's value is zero.
 
     payload = BLAKE2b-256("ZcashRecov_RegTr", dest || salt)
 
-`dest` is the 32 byte post-quantum destination the funds should go to after the switch, and `salt` is 32 random bytes the owner keeps. A registration covers every transparent address (P2PKH key hash or P2SH script hash) that the same transaction spends from. It is authenticated by those inputs' normal signatures, so a multisig address registers with the signatures its script needs. For each address, the earliest registration (by block height, then position in the block) wins. A later one changes nothing for that address.
+`dest` is the 32 byte post-quantum destination the funds should go to after the switch, and `salt` is 32 random bytes the owner keeps. A registration made before a Bonsai output type is enabled should name a P2PQ destination, since FIPS 205 does not change; once Bonsai is enabled, a Bonsai landing destination ([DESIGN section 8](DESIGN.md#8-landing-bonsai-or-p2pq-as-the-fallback)). A registration covers every transparent address (P2PKH key hash or P2SH script hash) that the same transaction spends from. It is authenticated by those inputs' normal signatures, so a multisig address registers with the signatures its script needs. For each address, the earliest registration (by block height, then position in the block) wins. A later one changes nothing for that address.
 
 Wallets should send the registering address's funds back to the same address, or to an Ironwood address, in the same transaction.
 

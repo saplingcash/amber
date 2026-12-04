@@ -14,9 +14,9 @@ Runs of 2026-10-24 on an Apple M3 Pro, release build for the measurements. Every
 3. A canary throws the switch. Elliptic curve spends are rejected from the next block, even with valid signatures.
 4. Every recoverable balance lands in an SLH-DSA-SHA2-128s output and can be spent. Transparent claims land at once. Shielded claims settle together at the end of the first claim window. Erin's coins stay frozen, and nobody can take them.
 
-## Tests (39, all passing)
+## Tests (40, all passing)
 
-Core crate (13):
+Core crate (14):
 1. personalizations are distinct;
 2. Hash160 known vector;
 3. Merkle paths;
@@ -29,7 +29,8 @@ Core crate (13):
 10. SLH-DSA sign and verify;
 11. canary points are stable on secp256k1, Pallas and Vesta;
 12. known logarithms pass;
-13. proof of work stamps meet their target, including the byte boundaries of the target.
+13. proof of work stamps meet their target, including the byte boundaries of the target;
+14. a Bonsai landing binds the key, the key label and the parameter block: the block built from Bonsai's specification hashes to its published SHA-512, and another key, a retuned parameter, a new key label, a wrong kind byte or a short descriptor is refused.
 
 Lab (25), each against an adversary that can compute every discrete logarithm:
 
@@ -61,7 +62,7 @@ Lab (25), each against an adversary that can compute every discrete logarithm:
 | a_private_claim_cannot_race_an_open_reveal_for_a_note_it_left_out | After an open reveal of sk for one note, a private claim for the other note to another destination is voided if mined first and rejected if mined after; the holder then claims it |
 | hd_anchor_node_is_m_44h_133h | The HD anchor is the m/44'/133' node of the seed |
 
-Vectors (1): the committed `vectors/recovery-vectors.json` matches what the code computes. It covers commitments with and without payment terms, key tags, the registry script, HD derivations, Ironwood open checks, type N leaves, rehashed Ironwood leaves, SLH-DSA, canary points on secp256k1, Pallas and Vesta, and a proof of work stamp.
+Vectors (1): the committed `vectors/recovery-vectors.json` matches what the code computes. It covers commitments with and without payment terms, key tags, the registry script, HD derivations, Ironwood open checks, type N leaves, rehashed Ironwood leaves, SLH-DSA, canary points on secp256k1, Pallas and Vesta, a proof of work stamp, and a claim that lands on Bonsai's public test key (`bonsai_landing`, also checked from the written rules by [vectors/check_bonsai_landing.py](../vectors/check_bonsai_landing.py), which uses only Python's `hashlib`; CI runs it).
 
 ## Measurements
 
